@@ -104,6 +104,8 @@ def create_app(db, engine, loop):
         if not engine.has_owner():
             return jsonify(error="First log the owner account in from the bot"), 403
         limit = WALL_BODY if (request.method == "POST" and request.path == "/api/walls") else SMALL_BODY
+        if request.method == "POST" and request.path == "/api/market/send":
+            limit = WALL_BODY       # no cap on how many characters one transfer may carry
         if request.method == "POST" and request.path == "/api/restore":
             limit = RESTORE_BODY
         if (request.content_length or 0) > limit:
@@ -205,6 +207,7 @@ def create_app(db, engine, loop):
                        archive=dict(engine.archive_stats),
                        imgkey=image_key(),
                        gift=dict(engine.gift_stats),
+                       restyle=dict(engine.restyle_stats),
                        perf=engine.perf_view(),
                        gifting=bool(engine.gift_task and not engine.gift_task.done()),
                        probe=engine.probe_view(),
@@ -610,6 +613,16 @@ def create_app(db, engine, loop):
             wait(engine.cancel_gifts())
         elif action == "sync":
             wait(engine.sync_gifts())
+        else:
+            raise ValueError("unknown action")
+        return jsonify(ok=True)
+
+    @app.post("/api/restyle/<action>")
+    def restyle_control(action):
+        if action in ("one", "all"):
+            wait(engine.start_restyle(action == "one"))
+        elif action == "cancel":
+            wait(engine.cancel_restyle())
         else:
             raise ValueError("unknown action")
         return jsonify(ok=True)

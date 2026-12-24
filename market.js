@@ -122,16 +122,17 @@ function flipKf(art,a){const b=art.getBoundingClientRect();
 /* ---------- profile ---------- */
 function chMount(L){const id=String(CP.arg),nm=!/^\d+$/.test(id);   // /char/<number> = one catch, /char/<name> = the character's own profile
   if(!nm&&!list.includes(id))list=[id];
-  L.s={id,tab:'own',d:null,n:0,err:'',name:nm,cid:''};
+  L.s={id,tab:nm?'var':'own',d:null,n:0,err:'',name:nm,cid:''};   // the whole character opens on its variants (like the collection); one catch opens on its holders
   pfShell(L);pfNav(L);pfHead(L);pfStats(L);pfActs(L);pfBody(L);pfArt(L);
   const f=pend&&Date.now()-pend.t<3000?pend.r:null;pend=null;const kf=f&&flipKf(R(L,'art'),f);
   if(kf)anim(R(L,'art'),kf,{duration:460});else anim(R(L,'art'),FX.pop,{duration:420});
   $$('.xinfo>*',L.el).forEach((e,i)=>anim(e,FX.rise,{duration:420,delay:120+i*45}));
   requestAnimationFrame(()=>CP.place(true));pfLoad(L)}
-function pfShell(L){
+function pfShell(L){const tabs=L.s.name?[['var','واریانت‌ها'],['own','دارنده‌ها'],['log','تاریخچه'],['ani','انیمه‌ای']]
+                                       :[['own','دارنده‌ها'],['log','تاریخچه'],['var','واریانت‌ها'],['ani','انیمه‌ای']];
   L.el.innerHTML='<div class="xh"><div class="xmain"><div class="xside"><button class="pic xart" data-x="full" aria-label="ویو کامل" data-r="art"></button></div>'
   +'<div class="xinfo"><div class="xmeta" data-r="meta"></div><h1 class="xname" data-r="name"></h1><div class="xstats" data-r="stats"></div><div class="xacts" data-r="acts"></div>'
-  +'<div class="xtabs"><div class="seg" role="tablist">'+PILL+[['own','دارنده‌ها'],['log','تاریخچه'],['rel',L.s.name?'واریانت‌ها':'هم‌انیمه']].map(([k,n])=>'<button data-x="tab" data-v="'+k+'" aria-pressed="'+(L.s.tab===k)+'">'+n+'</button>').join('')+'</div></div>'
+  +'<div class="xtabs"><div class="seg" role="tablist">'+PILL+tabs.map(([k,n])=>'<button data-x="tab" data-v="'+k+'" aria-pressed="'+(L.s.tab===k)+'">'+n+'</button>').join('')+'</div></div>'
   +'<div class="card xbox" data-r="body"></div></div></div></div>'}
 function pfNav(L){const i=list.indexOf(L.s.id);
   setTopInfo(L,'پروفایل کاراکتر',!L.s.name&&list.length>1?'<span class="xnav"><button class="btn ibtn sm" data-x="step" data-v="-1" aria-label="قبلی">'+arr('M9 5l7 7-7 7')+'</button><small class="mut" dir="ltr">'+(i+1)+' / '+list.length+'</small><button class="btn ibtn sm" data-x="step" data-v="1" aria-label="بعدی">'+arr('M15 5l-7 7 7 7')+'</button></span>':'')}
@@ -153,10 +154,12 @@ function pfBody(L,fresh){const box=R(L,'body');if(!box)return;const d=L.s.d,tab=
   if(!d)h=L.s.err?'<div class="note bad">'+esc(L.s.err)+'</div><button class="btn" data-x="retry">'+ic('refresh')+'تلاش دوباره</button>':skRows(3);
   else if(tab==='own')h=d.holders.map(x=>'<div class="line"><span class="xav">'+esc([...x.name][0]||'?')+'</span><span>'+esc(x.name)+'<small>'+fa(x.n)+' عدد</small></span>'+(to?(x.id!==to.id?'<button class="btn sm" data-x="one" data-v="'+x.id+'"'+(m.busy?' disabled':'')+'>ارسال</button>':'<span class="badge acc">مقصد</span>'):'')+'</div>').join('')||'<div class="empty">هیچ اکانتی آن را ندارد.</div>';
   else if(tab==='log')h=d.timeline.map(t=>'<div class="line">'+ic(t.gifted?'gift':'okc')+'<span>'+esc(t.account)+'<small>'+(t.gifted?'گیفت شده':'دریافت شده')+'</small></span><small class="mut">'+when(t.at)+'</small></div>').join('')||'<div class="empty">ثبتی نیست.</div>';
-  else{const vs=L.s.name?(d.related||[]):[...(d.variants||[]),...(d.related||[]).filter(r=>!(d.variants||[]).some(v=>v.char_id===r.char_id))];
-   h=vs.length?'<div class="cgrid">'+vs.map(c=>charCard(c)).join('')+'</div>':'<div class="empty">'+(L.s.name?'واریانتی از این کاراکتر ثبت نشده.':'کاراکتر دیگری از این انیمه ثبت نشده.')+'</div>'}
+  else if(tab==='var'){const vs=L.s.name?(d.related||[]):(d.variants||[]);   // the whole character: every catch of it, like the collection
+   h=vs.length?'<div class="cgrid">'+vs.map(c=>charCard(c)).join('')+'</div>':'<div class="empty">واریانتی از این کاراکتر ثبت نشده.</div>'}
+  else if(tab==='ani'){const vs=L.s.name?(d.anime_related||[]):(d.related||[]);   // the anime: the other characters of it
+   h=vs.length?'<div class="cgrid">'+vs.map(c=>charCard(c)).join('')+'</div>':'<div class="empty">کاراکتر دیگری از این انیمه ثبت نشده.</div>'}
   box.innerHTML=h;observePics(box);if(fresh)anim(box,FX.rise,{duration:320})}
-const charCard=(c,sel)=>'<button class="char'+(sel?' picked':'')+'" data-x="prof" data-v="'+esc(c.char_id)+'" data-id="'+esc(c.char_id)+'">'+(sel===undefined?'':'<i class="ck"></i>')+pic(c.char_id)+soldB(c)+'<b>'+esc(c.name||c.char_id)+'</b><span class="row"><span class="mono mut">'+esc(c.char_id)+'</span>'+(c.rarity?rb(c.rarity):'')+'</span></button>';
+const charCard=(c,sel)=>'<button class="char'+(sel?' picked':'')+'" data-x="prof" data-v="'+esc(c.char_id)+'" data-id="'+esc(c.char_id)+'">'+(sel===undefined?'':'<i class="ck"></i>')+pic(c.char_id)+soldB(c)+'<b>'+esc(c.name||c.char_id)+(c.n>1?' <span class="mut">×'+fa(c.n)+'</span>':'')+'</b><span class="row"><span class="mono mut">'+esc(c.char_id)+'</span>'+(c.rarity?rb(c.rarity):'')+'</span></button>';
 /* big picture: the thumbnail shows at once, the full picture fades in over it when ready */
 async function pfArt(L){const id=L.s.cid||L.s.id,art=R(L,'art'),alive=()=>L.el.isConnected&&L.s.id===id,mem=CP.IMG.mem;
   const first=mem.get(id+':l')||mem.get(id+':s'),exp='<span class="xexp">'+ic('full')+'ویو کامل</span>';
@@ -172,11 +175,10 @@ async function pfArt(L){const id=L.s.cid||L.s.id,art=R(L,'art'),alive=()=>L.el.i
   catch(e){if(alive())art.classList.add('done')}}
 async function pfLoad(L,force){const id=L.s.id,n=++L.s.n;L.s.err='';
   try{const [d]=await Promise.all([L.s.name?api('/api/name/'+encodeURIComponent(id)+'/profile'):getProfile(id,force),getMarket()]);if(!L.el.isConnected||L.s.n!==n)return;
-    L.s.d=d;L.s.cid=(d.related&&d.related[0]&&d.related[0].char_id)||'';
+    L.s.d=d;L.s.cid=L.s.name?((d.related&&d.related[0]&&d.related[0].char_id)||''):'';   // the cover picture of the whole character; one catch must only ever act on its own ID
     if(!L.s.name)remember([{char_id:id,name:d.name,rarity:d.rarity,anime:d.anime,n:d.catches}]);
-    else remember(d.related||[]);
+    else remember([...(d.related||[]),...(d.anime_related||[])]);
     pfHead(L);pfStats(L,true);pfActs(L);pfBody(L,true);if(L.s.name&&L.s.cid)pfArt(L);
-    if(!L.s.name){const tb=$('[data-x=tab][data-v=rel]',L.el);if(tb)tb.textContent=(d.variants&&d.variants.length)?'واریانت‌ها':'هم‌انیمه'}
     idle(()=>pfWarm(L))}
   catch(e){if(!L.el.isConnected||L.s.n!==n)return;L.s.err=e.message==='401'?'':(e.message||'خطا');pfBody(L)}}
 function pfWarm(L){if(!L.el.isConnected||L.s.name||list.length<2)return;const i=list.indexOf(L.s.id),at=d=>list[(i+d+list.length)%list.length];
@@ -318,7 +320,7 @@ document.addEventListener('click',e=>{
      if(s.has(v))s.delete(v);else{if(totalSel()>=50)return toast('حداکثر ۵۰ کاراکتر در هر انتقال',1);s.add(v)}
      t.closest('.char').classList.toggle('picked',s.has(v));dock(L);break}
    case'all':{let s=M.sel.get(M.src);if(!s){s=new Set();M.sel.set(M.src,s)}
-     const vis=(L.s.all||[]).slice(0,Math.min(M.lim,50)),every=vis.length&&vis.every(c=>s.has(c.char_id));
+     const vis=(L.s.all||[]),every=vis.length&&vis.every(c=>s.has(c.char_id));
      if(every)vis.forEach(c=>s.delete(c.char_id));else{let room=50-totalSel();vis.forEach(c=>{if(!s.has(c.char_id)&&room>0){s.add(c.char_id);room--}})}
      $$('.char',R(L,'grid')).forEach(c=>c.classList.toggle('picked',s.has(c.dataset.id)));dock(L);break}
    case'clear':M.sel.clear();$$('.char.picked',L.el).forEach(c=>c.classList.remove('picked'));dock(L);break;

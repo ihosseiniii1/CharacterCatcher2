@@ -18,6 +18,7 @@ import brain
 import cleanup
 import follow
 import gifts
+import restyle
 import joins
 import mirror
 import parsing
@@ -48,6 +49,8 @@ MAX_TRIES = 3               # different accounts tried for one spawn
 COOLDOWN = 90               # an account that keeps failing (STREAK_LIMIT times in a row) rests this long
 SOFT_COOLDOWN = 8           # a single helper / game timeout only parks the account this long: when the helper bot or
                             # the game is slow for EVERYONE, a long rest would empty the whole pool at once
+HELPER_SUSPECT = 600        # after the game refused a helper name ('character name ... is incorrect') the SECOND
+                            # helper bot answers first for this long: the first one's data is stale
 STREAK_LIMIT = 3            # failures in a row before the long COOLDOWN applies
 WEIGHTED = True            # among the free accounts the pick is random but leans to the ones that answered fastest
 PICK_RANDOM = True          # the sender is a random one of the free accounts (False = the fairest by score)
@@ -159,6 +162,8 @@ class Engine:
         self.spawn_media = collections.OrderedDict()    # spawn message id -> id of its picture / video
         self.gift_task = None        # /cgift job: gives characters away, one account at a time
         self.gift_stats = {}
+        self.restyle_task = None
+        self.restyle_stats = {}
         self.mirror_lock = asyncio.Lock()   # one archive comparison at a time (see mirror.py)
         self.mirror_now = asyncio.Event()   # set = compare with the archive without waiting
         self.side_tasks = []         # archive comparison and account info: run also while stopped
@@ -193,6 +198,7 @@ class Engine:
         self.archive_seen = None     # when the archive was seen stopped by a FloodWait
         self.done = collections.deque(maxlen=500)   # success messages already handled by the live handler
         self.helpers = {}            # account id -> ready helper-bot peer
+        self.helper_distrust = 0.0   # while now < this, ask_helper starts from the SECOND helper bot
         self.backups = {}            # account id -> ready backup-bot peer
         self.helper_locks = collections.defaultdict(asyncio.Lock)
         self.fwd_locks = collections.defaultdict(asyncio.Lock)   # one question at a time per account's helper chat
@@ -1107,6 +1113,21 @@ class Engine:
         self.gift_stats.clear()
         self.gift_stats.update(state="Preparing", level=", ".join(sorted(levels)), done=0, failed=0, total=0)
         self.gift_task = asyncio.create_task(gifts.run(self, levels))
+
+    async def start_restyle(self, only_one):
+        """Edit the old archive messages into the new style."""
+        for task in (self.restyle_task, self.gift_task, getattr(self, "market_task", None)):
+            if task and not task.done():
+                raise ValueError("Wait for the running job (gift, transfer or restyle) to finish")
+        self.owner()
+        self.restyle_stats.clear()
+        self.restyle_stats.update(state="Editing", done=0, failed=0)
+        self.restyle_task = asyncio.create_task(restyle.run(self, only_one))
+
+    async def cancel_restyle(self):
+        if self.restyle_task and not self.restyle_task.done():
+            self.restyle_task.cancel()
+            await asyncio.gather(self.restyle_task, return_exceptions=True)
 
     async def cancel_gifts(self):
         if self.gift_task and not self.gift_task.done():
@@ -2330,9 +2351,16 @@ class Engine:
                 self.log(f"❌ {name}: rejected by the game ({e})")
                 self.fail(aid)
                 if remembered:
-                    self.forget(spawn_id)
+                    self.forget(spawn_id)     # the remembered name was refused either way
+                if parsing.is_incorrect_name(str(e)) and time.monotonic() >= self.helper_distrust \
+                        and self.db.settings()["backup_bot"].strip():
+                    # 'character name ... is incorrect': the first helper bot's data is stale, so the
+                    # SECOND one answers first for a while and this spawn is asked again from it
+                    self.helper_distrust = time.monotonic() + HELPER_SUSPECT
+                    self.log(f"⚠ the game refused the helper's name; the second helper bot answers "
+                             f"first for the next {HELPER_SUSPECT // 60} minutes, this spawn is retried")
                     return "forgot"
-                return "stop"
+                return "forgot" if remembered else "stop"
             except asyncio.TimeoutError:
                 # After the command was sent the spawn is decided, and a confirmation that still
                 # arrives later is recorded by the ledger. Before it was sent another account may try.
@@ -2365,9 +2393,18 @@ class Engine:
         return "ok"
 
     async def ask_helper(self, aid, spawn_id, chat=None):
-        """chat: marked id of another group (Supreme in extra groups); None = the main group."""
-        helper = await self.helper_peer(aid)
-        backup = False
+        """chat: marked id of another group (Supreme in extra groups); None = the main group.
+        While the first helper bot is distrusted (it gave a wrong name recently), the SECOND one
+        answers first — and when even it does not know the character, the first one is still asked."""
+        helper, backup, began_backup = None, False, False
+        if time.monotonic() < self.helper_distrust and self.db.settings()["backup_bot"].strip():
+            try:
+                helper = await self.backup_peer(aid)
+                backup = began_backup = True
+            except Exception:
+                helper = None            # no second helper reachable: the first one answers as usual
+        if helper is None:
+            helper = await self.helper_peer(aid)
         for _ in range(6):
             try:
                 kind, value = await self.forward_once(aid, helper, spawn_id, chat)
@@ -2376,10 +2413,14 @@ class Engine:
                     raise
                 return None     # the backup bot gave no usable answer: not the account's fault
             if kind == "unknown":
-                if backup or not self.db.settings()["backup_bot"].strip():
+                if backup and began_backup:
+                    self.log("The second helper bot does not know this character; asking the first one")
+                    helper, backup, began_backup = await self.helper_peer(aid), False, False
+                elif backup or not self.db.settings()["backup_bot"].strip():
                     return None
-                self.log("The helper bot does not know this character; asking the backup bot")
-                helper, backup = await self.backup_peer(aid), True
+                else:
+                    self.log("The helper bot does not know this character; asking the backup bot")
+                    helper, backup = await self.backup_peer(aid), True
                 continue
             if kind == "command":
                 self.streak.pop(aid, None)      # the helper answered: the account is fine

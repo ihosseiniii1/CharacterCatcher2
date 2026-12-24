@@ -36,8 +36,6 @@ DEFAULT_TARGET = 338266658      # @iHobit
 
 EXTRA_MAKERS = 5        # when no participant can create the group, this many other panel accounts may try
 CREATE_TRIES = 2        # one party may build its group this often (the link of a brand-new group can be refused once)
-MAX_PER_SOURCE = 50     # characters one account hands over in a single transfer
-MAX_SOURCES = 10        # accounts at once in one group
 
 # Telegram refuses these accounts outright (spamreported, too many channels, deactivated...): creating a
 # group with them is pointless, the next account has to build it. They still join the group as normal.
@@ -73,21 +71,21 @@ def resolve_plan(engine, data):
     raw = {}
     items = data.get("items")
     if isinstance(items, list):
-        for it in items[:MAX_SOURCES]:
+        for it in items:
             if not isinstance(it, dict):
                 continue
             try:
                 aid = int(it.get("aid") or 0)
             except (TypeError, ValueError):
                 continue
-            ids = [str(i).strip() for i in (it.get("ids") or []) if str(i).strip().isdigit()][:MAX_PER_SOURCE]
+            ids = [str(i).strip() for i in (it.get("ids") or []) if str(i).strip().isdigit()]
             if aid and ids:
                 raw.setdefault(aid, []).extend(ids)
     elif data.get("char_ids"):
-        ids = [str(i).strip() for i in (data.get("char_ids") or []) if str(i).strip().isdigit()][:200]
+        ids = [str(i).strip() for i in (data.get("char_ids") or []) if str(i).strip().isdigit()]
         return brain.pick_sources(engine, ids)
     else:                                   # the original single-source payload
-        ids = [str(i).strip() for i in (data.get("ids") or []) if str(i).strip().isdigit()][:MAX_PER_SOURCE]
+        ids = [str(i).strip() for i in (data.get("ids") or []) if str(i).strip().isdigit()]
         try:
             src = int(data.get("from") or 0)
         except (TypeError, ValueError):
@@ -199,7 +197,7 @@ async def bring_in(engine, maker, joiner, channel, chat_id, code):
     return await add_directly(maker, joiner, channel, chat_id)
 
 
-async def build(engine, job, maker, joiners, label, tries=CREATE_TRIES):
+async def build(engine, job, maker, joiners, label, tries=CREATE_TRIES, title="BM"):
     """One account builds the temporary group: create it, add the game bot, export the link and bring every
     account in `joiners` in. -> (maker, input channel, {client: that account's view of the group}) or None.
     A maker that Telegram refuses outright (spamreported, too many groups, ...) is not retried — the next
@@ -210,7 +208,7 @@ async def build(engine, job, maker, joiners, label, tries=CREATE_TRIES):
         try:
             try:
                 made = await maker(functions.channels.CreateChannelRequest(
-                    title=f"BM {random.randint(1000, 9999)}", about="temporary", megagroup=True))
+                    title=f"{title} {random.randint(1000, 9999)}", about="temporary", megagroup=True))
             except CANT as e:
                 engine.log(f"🕶 {label} اجازهٔ ساخت گروه ندارد ({type(e).__name__}: {e})؛ اکانت بعدی امتحان می‌شود")
                 return None
@@ -249,7 +247,7 @@ async def build(engine, job, maker, joiners, label, tries=CREATE_TRIES):
     return None
 
 
-async def make_group(engine, job, clients, order):
+async def make_group(engine, job, clients, order, title="BM"):
     """A temporary group holding every participant (all sources + the destination) and the game bot.
     clients: {account_id: client}; order: the account ids in build-attempt order.
     -> (maker's client, maker's input channel, {client: that account's view of the group})
@@ -263,7 +261,7 @@ async def make_group(engine, job, clients, order):
         label = engine.db.account(aid)
         made = await build(engine, job, clients[aid], [c for c in party if c is not clients[aid]],
                            f"اکانت {label['name'] if label else aid}",
-                           tries=CREATE_TRIES if aid == order[0] else 1)
+                           tries=CREATE_TRIES if aid == order[0] else 1, title=title)
         if made is not None:
             return made
     for hid in other_makers(engine, party):
@@ -275,7 +273,7 @@ async def make_group(engine, job, clients, order):
         except Exception as e:
             engine.log(f"🕶 اکانت کمکی {name} وصل نشد ({type(e).__name__}: {e})")
             continue
-        made = await build(engine, job, maker, party, f"اکانت کمکی {name}", tries=1)
+        made = await build(engine, job, maker, party, f"اکانت کمکی {name}", tries=1, title=title)
         if made is not None:
             return made
     raise RuntimeError("هیچ اکانتی نتوانست گروه موقت را بسازد (فرستنده‌ها، مقصد و اکانت‌های کمکی همه محدود بودند)")
@@ -361,6 +359,11 @@ async def run(engine, srcs, dst):
         clients[dst["id"]] = await online(engine, dst["id"])
         order = [plan[0][0]["id"], dst["id"]] + [a["id"] for a, _ in plan[1:]]
         maker, channel, views = await make_group(engine, job, clients, order)
+        import giftroom      # here, not at the top: giftroom imports this module
+        chat = views[maker]
+        link = (await maker(functions.messages.ExportChatInviteRequest(utils.get_input_peer(chat)))).link
+        await giftroom.join_all(engine, job, maker, channel, chat,
+                                link.rsplit("/", 1)[-1].lstrip("+"), views)
         peer_dst = utils.get_input_peer(views[clients[dst["id"]]])
         anchor = await clients[dst["id"]].send_message(peer_dst, "🎁")
         await brain.nap(engine, 1.2, 1.8)
@@ -481,9 +484,12 @@ def register(app, engine, db, wait):
                            "SUM(CASE WHEN COALESCE(gifted,0)=1 THEN 1 ELSE 0 END) AS sold FROM history "
                            "WHERE COALESCE(base,'')=? AND base!='' AND char_id!=? AND char_id!='' "
                            "GROUP BY char_id ORDER BY n DESC LIMIT 60", (base, char_id)) if base else []
-        related = db.read("SELECT char_id,MAX(name) AS name,MAX(rarity) AS rarity FROM history WHERE anime=? AND anime!='' AND char_id!=? "
-                          "AND char_id!='' GROUP BY char_id ORDER BY MAX(at) DESC LIMIT 12",
-                          (head.get("anime", ""), char_id))
+        related = db.read("SELECT char_id,MAX(name) AS name,MAX(rarity) AS rarity,MAX(anime) AS anime,COUNT(*) AS n,"
+                          "SUM(CASE WHEN COALESCE(gifted,0)=1 THEN 1 ELSE 0 END) AS sold FROM history "
+                          "WHERE anime=? AND anime!='' AND char_id!=? AND char_id!='' "
+                          "AND (COALESCE(base,'')='' OR COALESCE(base,'')!=?) "
+                          "GROUP BY char_id ORDER BY n DESC LIMIT 60",
+                          (head.get("anime", ""), char_id, base)) if head.get("anime") else []
         return jsonify(name=head.get("name", ""), rarity=head.get("rarity", ""), anime=head.get("anime", ""),
                        base=base, sold=sum(1 for r in rows if r["gifted"] == 1),
                        catches=len(rows), holders=list(holders.values()), timeline=rows[:15],
@@ -527,8 +533,16 @@ def register(app, engine, db, wait):
         top = lambda d: max(d, key=d.get) if d else ""
         # the title is the most often stored spelling of this character ('Boa Hancock', not 'boa hancock')
         display = max(names, key=names.get) if names else uname
-        return jsonify(name=display, base=b, rarity=top(rcount), anime=top(acount), catches=len(rows),
+        anime = top(acount)
+        # the anime section: the other characters of the same anime (this character's own variants excluded)
+        anime_related = db.read(
+            "SELECT char_id,MAX(name) AS name,MAX(rarity) AS rarity,MAX(anime) AS anime,COUNT(*) AS n,"
+            "SUM(CASE WHEN COALESCE(gifted,0)=1 THEN 1 ELSE 0 END) AS sold FROM history "
+            "WHERE anime=? AND anime!='' AND COALESCE(base,'')!='' AND COALESCE(base,'')!=? "
+            "GROUP BY char_id ORDER BY n DESC LIMIT 60", (anime, b)) if anime and b else []
+        return jsonify(name=display, base=b, rarity=top(rcount), anime=anime, catches=len(rows),
                        sold=sum(1 for r in rows if r["gifted"] == 1),
                        holders=sorted(holders.values(), key=lambda h: -h["n"]),
                        timeline=rows[:15],
-                       related=sorted(variants.values(), key=lambda v: -v["n"])[:60])
+                       related=sorted(variants.values(), key=lambda v: -v["n"])[:60],
+                       anime_related=anime_related)

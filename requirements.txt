@@ -1,4 +1,4 @@
-telethon>=1.36,<2
+telethon>=1.46,<2
 flask>=3.0
 python-dotenv>=1.0
 PySocks>=1.7

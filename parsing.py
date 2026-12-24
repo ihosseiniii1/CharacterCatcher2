@@ -69,6 +69,14 @@ def is_limit(text: str) -> bool:
     return "catch limit" in t and "reached" in t
 
 
+def is_incorrect_name(text: str) -> bool:
+    """The game's refusal of a stale helper answer: '❌ Cʜᴀʀᴀᴄᴛᴇʀ ɴᴀᴍᴇ saki ɪꜱ ɪɴᴄᴏʀʀᴇᴄᴛ' (the small
+    caps are folded back to plain letters by normalize). The name the helper bot gave no longer
+    exists, so the second helper bot has to be asked instead."""
+    t = normalize(text)
+    return "character name" in t and "is incorrect" in t
+
+
 def names_account(text: str, name: str) -> bool:
     """True if the confirmation greets this account: '<name>, you got a new character'."""
     greeting = normalize(text).split("you got a new character")[0].strip(" ,\n")
@@ -135,6 +143,8 @@ def parse_details(text: str) -> dict:
             out["rarity"] = value
         elif "anime:" in plain:
             out["anime"] = clean_anime(value)
+        elif re.search(r"\bid:", plain) and not out["char_id"]:
+            out["char_id"] = value if value.isdigit() else ""
     return out
 
 

@@ -9,9 +9,8 @@ import json
 import os
 import time
 
-from telethon import types
-
 import archive
+import card
 import host
 import parsing
 
@@ -29,15 +28,14 @@ async def read_archive(client, target):
     """Every character message of the archive. Any error raises: a partial list is never used."""
     items = []
     async for msg in client.iter_messages(target, wait_time=1):
-        text = msg.raw_text or ""
+        text = card.text_of(msg)
         plain = parsing.normalize(text)
         if "caught by" not in plain:
             continue
         details = parsing.parse_details(text)
         if not (details["char_id"] or details["name"] not in ("", "?")):
             continue
-        uid = next((e.user_id for e in (msg.entities or [])
-                    if isinstance(e, types.MessageEntityMentionName)), None)
+        uid = card.mentions_of(msg)["catcher"]
         catcher = next((line.split(":", 1)[1].strip() for line in text.splitlines()
                         if "caught by:" in parsing.normalize(line)), "")
         items.append(dict(details, uid=uid, catcher=catcher, at=msg.date.timestamp(),

@@ -5,7 +5,7 @@ import asyncio
 from telethon import errors, types
 
 import archive
-import parsing
+import card
 
 THUMB = 300             # a thumbnail is the smallest size whose longest side reaches this
 CHUNK = 128 * 1024
@@ -89,17 +89,8 @@ async def open_stream(engine, char_id, size):
                 raise
             except Exception:
                 raise Missing("the archive group is unreachable") from None
-        async def candidates():
-            async for found in client.iter_messages(target, search=str(char_id), limit=200):
-                yield found
-            # Telegram's search can lag behind: also look at the newest messages directly.
-            async for found in client.iter_messages(target, limit=100):
-                yield found
-
-        async for msg in candidates():
-            if parsing.parse_details(msg.raw_text or "")["char_id"] != str(char_id):
-                continue
-            media = msg.photo or msg.document
+        async for msg in card.find(client, target, char_id):
+            media = card.media_of(msg)
             if media is None:
                 continue
             try:

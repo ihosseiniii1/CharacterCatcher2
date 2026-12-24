@@ -6,6 +6,7 @@ import time
 
 from telethon import errors, types, utils
 
+import card
 import joins
 import parsing
 
@@ -35,28 +36,6 @@ def greeted_name(text):
         if "you got a new character" in parsing.normalize(line) and "," in line:
             return re.sub(r"^[\W_]+", "", line.rsplit(",", 1)[0]).strip()
     return ""
-
-
-def build_caption(details, name, user):
-    """-> (caption, entities). The catcher's name is a link to the profile when `user` is known."""
-    text, entities = "", []
-
-    def add(piece, make=None):
-        nonlocal text
-        if make and piece:
-            entities.append(make(u16(text), u16(piece)))
-        text += piece
-
-    add("🫧 Name: " + (details["name"] or "?"))
-    if details["char_id"]:
-        add(" | 🆔 ")
-        add(details["char_id"], lambda o, n: types.MessageEntityCode(o, n))
-    add("\n💮 Rarity: " + (details["rarity"] or "?"))
-    if details["anime"]:
-        add("\n🏖️ Anime: " + details["anime"])
-    add("\n\n👤 Caught by: ")
-    add(name, (lambda o, n: types.InputMessageEntityMentionName(o, n, user)) if user else None)
-    return text, entities
 
 
 async def resolve_target(client, raw):
@@ -118,20 +97,15 @@ async def send_item(engine, client, target, group, message):
         except Exception:
             user = None     # profile not known to the owner: the name is sent without a link
 
-    async def push(user):
-        caption, entities = build_caption(details, name, user)
-        if media is not None:
-            return await client.send_file(target, media, caption=caption, formatting_entities=entities)
-        return await client.send_message(target, caption, formatting_entities=entities)
-
+    info = dict(details, catcher=name)
     try:
-        await push(user)
+        await card.post(client, target, info, media, user)
     except STOP + (errors.FloodWaitError,):
         raise
     except errors.RPCError:
         if user is None:
             raise
-        await push(None)    # Telegram refused the link: send the same message without it
+        await card.post(client, target, info, media)    # Telegram refused the link: without it
 
 
 async def deliver(engine, client, target, group, src, dst, message, seen):

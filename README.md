@@ -35,7 +35,10 @@ Default = every spawn for normal accounts; the owner only catches ⚜️ 💮 �
 Special spawns go to the owner first, then to accounts dedicated to that tier, then to the rest.
 
 ## Gifts
-Pick one or more levels (Legendary, ⚜️ Divine, 💮 Mystical, ❓ Supreme) and press Start gifting; all selected levels go out in one run. Up to 6 accounts (`gifts.PARALLEL`) gift at the same time, each one character after the other; Confirm is pressed without waiting for the callback answer, and the archive messages are edited in the background.
+Pick one or more levels and press Start gifting. The panel makes a temporary group, every enabled account joins it, and the gifts are sent there one deal at a time: Confirm is pressed again until the receipt arrives, then the next `/cgift` goes out. The target message link only tells the panel who receives. A recipient who is not a panel account gets the invite link and has 10 minutes to join and send a message. The group is deleted at the end, unless a deal closed without a receipt.
+
+## Archive messages
+With Telegram Premium on the owner account every archive message is a rich message (picture + table); without it, a framed caption. Tools → "ظاهر پیام‌های آرشیو" edits the old messages (try one first). Needs Telethon 1.46+.
 
 ## Owner wish-list
 Settings → Owner wish-list: one legendary name per line. The owner asks the helper bot together with the other asking accounts. A listed name is caught by the owner; any other answer is sent by a normal account.

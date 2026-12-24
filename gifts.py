@@ -1,18 +1,16 @@
 """Gifting caught characters with /cgift.
 
-Every account replies to one chosen message with `/cgift <ID> <ID> <ID>` (BATCH characters in one command).
-The game bot answers with a "gift deal overview" carrying Confirm / Cancel buttons; the account presses Confirm
-and waits for the "gift info" receipt. An account NEVER sends its next command before the receipt of the
-previous one has been seen (or, when it is late, before the deal message was checked again); when the result
-stays unknown the account is stopped instead of guessing. Many accounts work at the same time.
+A temporary group is made (giftroom.py), every account joins it, and there, one deal at a time, an account
+replies to the recipient's message with `/cgift <ID> <ID> <ID>`. Confirm is pressed again and again until
+the "gift info" receipt is seen; only then does the next command go out. The game group only holds the
+target message that names the recipient.
 
 Who holds what comes from the `history` table (every catch the panel recorded). `sync_archive` also
 fills in catches that only exist in the archive group (its captions name the catcher).
 
-.env (optional): GIFT_BATCH (characters per /cgift, 1-5, default 3), GIFT_PARALLEL (accounts at the same time)."""
+.env (optional): GIFT_BATCH (characters per /cgift, 1-5, default 3)."""
 import asyncio
 import os
-import random
 import re
 import time
 from collections import Counter, deque
@@ -21,6 +19,9 @@ from telethon import errors, types, utils
 
 import brain
 import archive
+import card
+import restyle
+import giftroom
 import follow
 import parsing
 
@@ -35,15 +36,14 @@ def _env(name, default, low, high):
 
 
 BATCH = _env("GIFT_BATCH", 3, 1, 5)             # characters in one /cgift command
-PARALLEL = _env("GIFT_PARALLEL", 16, 1, 60)     # accounts that gift at the same time
 REPLY_WAIT = 20         # upper limit (seconds) for the deal overview after /cgift; it is used the moment it arrives
 REFUSE_GRACE = 3        # a reply that is not an overview may still be edited into one this soon
 CLICK_WAIT = 6          # upper limit for a Cancel press to be acknowledged
-CONFIRM_WAIT = 12       # first wait for the receipt after Confirm
-VERIFY_WAIT = 25        # second wait (after looking at the deal message again) before the result counts as unknown
+CLICK_EVERY = 3         # Confirm is pressed again after this long without a receipt ...
+CLICK_EVERY_MAX = 10    # ... slowing down to this, so Telegram does not flood-limit the account
+GONE_CHECKS = 5         # checks without a Confirm button and without a receipt before the result is unknown
 RECEIPT_GRACE = 1.0     # more than one receipt may follow the first one: this long is waited for them
 PAUSE = (2.0, 3.5)      # random pause between two commands of one account (the previous one is already confirmed)
-START_SPREAD = 0.4      # accounts start within this many seconds of each other
 MAX_STREAK = 2          # this many failures in a row move on to the next account
 MAX_FLOOD = 120         # a longer FloodWait skips the rest of that account
 SYNC_TTL = 900          # the archive is not read again for a run that starts this soon after the last sync
@@ -139,11 +139,11 @@ async def sync_archive(engine):
     target = await archive.resolve_target(client, raw)
     accounts = {a["tg_id"]: a for a in engine.db.rows("SELECT id,tg_id,name FROM accounts")}
     found = {}
-    async for msg in client.iter_messages(target, search="Caught by", wait_time=0):
-        text = msg.raw_text or ""
+    async for msg in client.iter_messages(target, wait_time=0):    # no search: it may skip tables
+        text = card.text_of(msg)
         if "caught by" not in parsing.normalize(text):
             continue
-        uid = next((e.user_id for e in (msg.entities or []) if isinstance(e, types.MessageEntityMentionName)), None)
+        uid = card.mentions_of(msg)["catcher"]
         details = parsing.parse_details(text)
         acc = accounts.get(uid)
         if acc and details["char_id"]:
@@ -230,36 +230,18 @@ async def wait_overview(queue, mine, timeout):
     raise asyncio.TimeoutError
 
 
-async def to_input(client, entity):
-    """A received entity as one that may be sent again (profile links need an input user)."""
-    if isinstance(entity, types.MessageEntityMentionName):
-        try:
-            return types.InputMessageEntityMentionName(entity.offset, entity.length,
-                                                       await client.get_input_entity(entity.user_id))
-        except Exception:
-            return None     # profile not known: that name stays plain text
-    return entity
-
-
 async def note_gift(engine, ctx, acc, item):
     """Edit the archive message of this catch so it names the new owner and is tagged SOLD."""
     if not ctx or not ctx.get("archive"):
         return
-    client, label = ctx["client"], "\n🎁 Gifted to: "
-    async for msg in client.iter_messages(ctx["archive"], search=str(item["char_id"]), limit=300):
-        text, plain = msg.raw_text or "", parsing.normalize(msg.raw_text or "")
-        if "caught by" not in plain or "gifted to" in plain:
-            continue    # not a catch caption, or already handed on once
-        uid = next((e.user_id for e in (msg.entities or []) if isinstance(e, types.MessageEntityMentionName)), None)
-        if uid != acc["tg_id"] or parsing.parse_details(text)["char_id"] != str(item["char_id"]):
-            continue
-        entities = [e for e in [await to_input(client, e) for e in (msg.entities or [])] if e]
-        if ctx.get("user"):
-            entities.append(types.InputMessageEntityMentionName(
-                archive.u16(text + label), archive.u16(ctx["name"]), ctx["user"]))
-        # everything is appended, so the offsets of the old entities stay correct
-        await client.edit_message(ctx["archive"], msg.id, text + label + ctx["name"] + "\n🟥 SOLD",
-                                  formatting_entities=entities)
+    client, target = ctx["client"], ctx["archive"]
+    async for msg in card.find(client, target, item["char_id"]):
+        info = card.info_of(msg)
+        if info["gifted"] is not None or card.mentions_of(msg)["catcher"] != acc["tg_id"]:
+            continue    # already handed on once, or someone else's catch
+        catcher, _ = await restyle.people(client, msg)
+        info["gifted"] = ctx["name"]
+        await card.rewrite(client, target, msg, info, catcher, ctx.get("user"))
         return
     engine.log(f"🎁 Archive message {item['name'] or '?'} (ID {item['char_id']}) not found; not edited")
 
@@ -361,25 +343,104 @@ async def wait_receipts(queue, test, timeout, ids):
     return texts
 
 
-async def verify_deal(client, peer, queue, overview, test, ids):
-    """No receipt in time. Look at the deal message itself: it may already be a receipt, or the first
-    Confirm press was lost (then it is pressed again). Only when nothing shows up the result is unknown."""
-    fresh = await client.get_messages(peer, ids=overview.id)
-    if fresh:
-        if is_receipt(fresh.raw_text):
-            return
-        if has_button(fresh, "confirm"):
-            press_now(fresh, "confirm")
+def is_busy(text):
+    plain = parsing.normalize(text)
+    return "busy" in plain and ("trade" in plain or "deal" in plain)
+
+
+async def confirm_until_done(engine, client, peer, queue, overview, test, ids, after_id, who):
+    """Press Confirm again and again until the receipt is seen. It only gives up (GiftUnsure) when the
+    deal no longer has a Confirm button (or was deleted) and still no receipt can be found."""
+    current, presses, gone, click = overview, 0, 0, None
     try:
-        await wait_receipts(queue, test, VERIFY_WAIT, ids)
-    except asyncio.TimeoutError:
-        fresh = await client.get_messages(peer, ids=overview.id)
-        if fresh and is_receipt(fresh.raw_text):
-            return
-        raise GiftUnsure("no receipt after Confirm") from None
+        while True:
+            if click is not None and click.done() and not click.cancelled():
+                error = click.exception()
+                if isinstance(error, errors.FloodWaitError):
+                    engine.log(f"🎁 {who}: FloodWait {error.seconds}s on Confirm; waiting, then pressing again")
+                    await asyncio.sleep(error.seconds + 1)
+                click = None
+            if has_button(current, "confirm"):
+                gone = 0
+                if click is None or click.done():
+                    click = press_now(current, "confirm")
+                    presses += 1
+                    if presses % 10 == 0:
+                        engine.log(f"🎁 {who}: Confirm pressed {presses} times, still waiting for the receipt")
+            try:
+                await wait_receipts(queue, test, min(CLICK_EVERY + presses * 0.5, CLICK_EVERY_MAX), ids)
+                return
+            except asyncio.TimeoutError:
+                pass
+            except Exception:
+                await asyncio.sleep(2)      # the reader failed; the chat is read directly below
+            try:
+                recent = await client.get_messages(peer, limit=50, min_id=after_id)
+                if any(test(m) for m in recent):
+                    return
+                current = await client.get_messages(peer, ids=overview.id)
+            except errors.FloodWaitError as e:
+                await asyncio.sleep(e.seconds + 1)
+                continue
+            except (ConnectionError, OSError, errors.ServerError):
+                await asyncio.sleep(3)
+                continue
+            if current is not None and is_receipt(current.raw_text):
+                return
+            if not has_button(current, "confirm"):
+                gone += 1
+                if gone >= GONE_CHECKS:
+                    raise GiftUnsure("the deal lost its buttons without a receipt")
+    finally:
+        if click is not None and not click.done():
+            click.cancel()
+
+
+async def cancel_stale(engine, aid, peers):
+    """The bot says this account is busy: cancel its own deals that were left open. -> how many."""
+    client, count = engine.clients[aid], 0
+    for peer in peers:
+        try:
+            for msg in await client.get_messages(peer, limit=300):
+                if (msg.sender_id != engine.game_id or not is_overview(msg.raw_text)
+                        or not has_button(msg, "cancel") or not msg.reply_to_msg_id):
+                    continue
+                command = await client.get_messages(peer, ids=msg.reply_to_msg_id)
+                if command is not None and command.out:
+                    await press(msg, "cancel")
+                    count += 1
+        except errors.FloodWaitError:
+            raise
+        except Exception as e:
+            engine.log(f"🎁 Could not look for open deals ({type(e).__name__})")
+    return count
 
 
 async def gift_one(engine, aid, peer, reply_to, batch, levels):
+    """give_once, repeated for as long as the bot says the account is still busy with an earlier deal."""
+    tries, name = 0, (engine.db.account(aid) or {}).get("name") or str(aid)
+    while True:
+        try:
+            return await give_once(engine, aid, peer, reply_to, batch, levels)
+        except GiftRefused as e:
+            if not is_busy(str(e)):
+                raise
+        tries += 1
+        peers = [peer]
+        try:
+            main = await engine.resolve_group(aid, use_cache=True)
+            if main:
+                peers.append(main)
+        except Exception:
+            pass
+        cancelled = await cancel_stale(engine, aid, peers)
+        if cancelled or tries % 5 == 1:
+            engine.log(f"🎁 {name}: the bot says busy with a trade deal; "
+                       f"{cancelled} open deal(s) cancelled, trying again")
+        await asyncio.sleep(3 if cancelled else min(5 * tries, 30))
+
+
+async def give_once(engine, aid, peer, reply_to, batch, levels):
     """One /cgift for 1..BATCH characters: command -> overview -> Confirm -> receipt.
     Returns only when the receipt was seen; then every character of the batch is marked as gifted."""
     client = engine.clients[aid]
@@ -413,19 +474,13 @@ async def gift_one(engine, aid, peer, reply_to, batch, levels):
             return (from_game(m) and is_receipt(m.raw_text)
                     and (m.id == overview.id or m.reply_to_msg_id in (sent.id, overview.id)))
 
-        click = press_now(overview, "confirm")
         try:
-            try:
-                await wait_receipts(queue, is_ours, CONFIRM_WAIT, ids)
-            except asyncio.TimeoutError:
-                await verify_deal(client, peer, queue, overview, is_ours, ids)
+            await confirm_until_done(engine, client, peer, queue, overview, is_ours, ids, sent.id,
+                                     (engine.db.account(aid) or {}).get("name") or str(aid))
         except (GiftUnsure, asyncio.CancelledError):
             raise
         except Exception as e:
             raise GiftUnsure(f"error after Confirm: {type(e).__name__}") from e
-        finally:
-            if not click.done():
-                click.cancel()
     finally:
         if reader is not None:
             reader.cancel()
@@ -470,9 +525,10 @@ async def send_batch(engine, acc, batch, peer, reply_to, levels, ctx, todo):
                 return "stop"
         except GiftUnsure:
             # The bot may or may not have given them away: going on could send the same command twice.
-            engine.log(f"🎁 {name}: {label} ← Confirm pressed but no receipt; this account stops here. "
+            engine.log(f"🎁 {name}: {label} ← the deal closed without a receipt; this account stops here. "
                        f"Run gifting again later: characters that were given are skipped automatically")
             stats["failed"] = stats.get("failed", 0) + len(batch)
+            stats["unsure"] = stats.get("unsure", 0) + len(batch)
             return "stop"
         except asyncio.TimeoutError:
             engine.log(f"🎁 {name}: {label} ← no reply from the bot")
@@ -542,6 +598,7 @@ async def gift_account(engine, acc, items, peer, reply_to, levels, ctx=None):
 async def run(engine, levels):
     """The whole job: archive sync, then account after account."""
     stats = engine.gift_stats
+    room = None
     try:
         owner, boss = engine.owner()
         chat, reply_to = parse_message_link(engine.db.settings()["gift_link"])
@@ -585,36 +642,32 @@ async def run(engine, levels):
             items = pending_items(engine.db, acc["id"], levels)
             if items:
                 plan.append((acc, items))
-        plan.sort(key=lambda p: -len(p[1]))      # the biggest accounts start first: the run ends sooner
-        stats.update(total=sum(len(i) for _, i in plan), state="Sending", batch=BATCH)
+        plan.sort(key=lambda p: -len(p[1]))
+        stats.update(total=sum(len(i) for _, i in plan), batch=BATCH)
+        if not plan:
+            stats.update(state="Finished")
+            engine.log("🎁 Nothing to gift for these levels")
+            return
+        room = await giftroom.open_room(engine, stats, recipient, owner)
+        stats["state"] = "Sending"
         engine.log(f"🎁 Gift run started for {", ".join(sorted(levels))}: {stats['total']} characters from "
-                   f"{len(plan)} accounts ({min(PARALLEL, len(plan))} accounts at a time, {BATCH} per /cgift)")
-        gate, active = asyncio.Semaphore(brain.parallel(engine, PARALLEL, 40)), []
+                   f"{len(plan)} accounts, one deal at a time, {BATCH} per /cgift")
         worker = asyncio.create_task(edit_worker(engine, ctx)) if ctx["archive"] else None
         if worker is None:
             ctx["edits"] = None
 
-        async def one(acc, items):
-            async with gate:
-                name = acc["name"]
-                await asyncio.sleep(random.uniform(0, START_SPREAD))
-                peer = await engine.resolve_group(acc["id"], use_cache=True)
-                if not peer:
-                    engine.log(f"🎁 {name}: not in the group; skipped")
-                    return
-                active.append(name)
-                stats["account"] = ", ".join(active[:4]) + (f" +{len(active) - 4}" if len(active) > 4 else "")
-                try:
-                    await gift_account(engine, acc, items, peer, reply_to, levels, ctx)
-                finally:
-                    active.remove(name)
-                    stats["account"] = ", ".join(active[:4]) + (f" +{len(active) - 4}" if len(active) > 4 else "")
-
         try:
-            results = await asyncio.gather(*(one(a, i) for a, i in plan), return_exceptions=True)
-            for (acc, _), r in zip(plan, results):
-                if isinstance(r, Exception):
-                    engine.log(f"🎁 {acc['name']}: {type(r).__name__}: {r}")
+            for acc, items in plan:
+                peer = room.peers.get(acc["id"])
+                if peer is None:
+                    engine.log(f"🎁 {acc['name']}: could not join the gift group; skipped")
+                    stats["failed"] = stats.get("failed", 0) + len(items)
+                    continue
+                stats["account"] = acc["name"]
+                try:
+                    await gift_account(engine, acc, items, peer, room.anchor, levels, ctx)
+                except Exception as e:
+                    engine.log(f"🎁 {acc['name']}: {type(e).__name__}: {e}")
             if worker is not None:
                 stats["state"] = "Finishing archive edits"
                 await ctx["edits"].join()
@@ -632,3 +685,9 @@ async def run(engine, levels):
     except Exception as e:
         stats.update(state=f"Error: {e}", current="")
         engine.log(f"🎁 Gifting failed: {type(e).__name__}: {e}")
+    finally:
+        if room is not None:
+            if stats.get("unsure"):
+                engine.log("🎁 The gift group is kept: check the deals without a receipt by hand")
+            else:
+                await room.delete(engine)
