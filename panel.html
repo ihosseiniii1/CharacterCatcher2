@@ -56,12 +56,17 @@ h1,h2,h3,p{margin:0}h2{font-size:16px}h3{font-size:14px}
 .axis{display:flex;justify-content:space-between;direction:ltr;font-size:12px}
 .feature{display:flex;flex-direction:column;gap:6px;text-align:center}
 .feature .pic{width:min(200px,100%);margin:6px auto 8px;border-radius:100px 100px 28px 28px;box-shadow:var(--sh)}
-.zoomable{display:block;width:100%}
+.zoomable{display:block;width:100%;position:relative}
 .line{display:flex;align-items:center;gap:13px;padding:9px 10px;border-radius:20px;transition:background .2s}.line:hover{background:var(--surf2)}
 button.line{width:100%;text-align:start}
 .line>span:nth-child(2){flex:1;min-width:0}.line small{display:block;color:var(--mut)}
 .line>.i{width:42px;height:42px;padding:10px;border-radius:50%;background:var(--surf2);color:var(--acc)}
-.thumb{width:48px;height:48px;border-radius:50%;overflow:hidden;flex:none}.thumb .pic{aspect-ratio:1;border-radius:0}
+.thumb{width:48px;height:48px;border-radius:50%;overflow:hidden;flex:none;position:relative}.thumb .pic{aspect-ratio:1;border-radius:0}
+/* SOLD tag (top-left of the picture box) and the profile button of a character card */
+.soldtag{position:absolute;z-index:3;top:7px;left:7px;padding:2px 9px;border-radius:9px;font-size:10.5px;font-weight:800;letter-spacing:.6px;color:#fff;background:linear-gradient(120deg,#e23a62,#b41d43);box-shadow:0 4px 10px -4px #000a;pointer-events:none;font-style:normal}
+.soldtag.mini{top:2px;left:2px;padding:1px 5px;font-size:8px;border-radius:6px;letter-spacing:.3px}
+.pbtn{position:absolute;z-index:3;top:7px;right:7px;width:28px;height:28px;display:grid;place-items:center;border-radius:9px;background:#000a;color:#fff;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);transition:transform .15s}
+.pbtn:hover{transform:scale(1.1)}.pbtn:active{transform:scale(.94)}.pbtn .i{width:15px;height:15px}
 .tier,.badge{--c:var(--com);display:inline-flex;align-items:center;gap:5px;font-size:12px;padding:0 11px;border-radius:99px;color:var(--c);background:color-mix(in srgb,var(--c) 14%,transparent);white-space:nowrap}
 .badge{--c:var(--mut)}.badge.ok{--c:var(--ok)}.badge.warn{--c:var(--warn)}.badge.bad{--c:var(--bad)}.badge.acc{--c:var(--acc)}
 .Legendary{--c:var(--leg)}.Divine{--c:var(--div)}.Mystical{--c:var(--mys)}.Supreme{--c:var(--sup)}.Cataphract{--c:var(--cat)}.CrossVerse{--c:var(--cvs)}
@@ -606,6 +611,9 @@ const ownerTag=a=>a.is_owner?' <span class="badge acc">owner</span>':'';
 const tcls=v=>v?v[0].toUpperCase()+v.slice(1):'';
 const rb=r=>{const raw=String(r||''),l=raw.toLowerCase(),k=Object.keys(EMT).find(x=>raw.includes(x)),c=l.includes('legend')?'Legendary':l.includes('divine')?'Divine':l.includes('mystic')?'Mystical':l.includes('supreme')?'Supreme':l.includes('cataphract')?'Cataphract':l.includes('cross verse')||l.includes('crossverse')?'CrossVerse':(k?EMT[k]:''),t=raw.replace(EMO,'').trim()||c||'?';return '<span class="tier '+c+'">'+(c?tierIc(c.toLowerCase()):'')+esc(t)+'</span>'};
 const pic=(id,has)=>{const u=id&&IMG.mem.get(id+':s');if(IMG.none.has(id))has=0;return u?'<span class="pic done"><img src="'+u+'" alt="" decoding="async"></span>':has&&id?'<span class="pic" data-img="'+esc(id)+'"><span class="ph mut">'+ic('image')+'</span></span>':'<span class="pic done"><span class="ph mut">بدون تصویر</span></span>'};
+/* SOLD tag over the picture (top-left) and the small button that opens the character's own profile */
+const soldB=c=>c&&((c.sold>0)||c.gifted==1)?'<i class="soldtag">SOLD'+(c.sold&&c.n&&c.sold<c.n?' ×'+fa(c.sold):'')+'</i>':'';
+const profB=c=>c&&c.char_id?'<i class="pbtn" data-a="cprof" data-v="'+esc(c.base||c.name||c.char_id)+'" aria-label="رفتن به پروفایل کاراکتر" title="پروفایل کاراکتر">'+ic('users')+'</i>':'';
 const SKG=()=>'<div class="cgrid" style="grid-column:1/-1" role="status" aria-label="در حال بارگذاری">'+Array.from({length:8},()=>'<div class="char"><i class="sk" style="height:180px;border-radius:20px"></i><i class="sk" style="width:60%;height:14px;margin-inline:auto"></i></div>').join('')+'</div>';
 const lineI=(i,t,s,e)=>'<div class="line">'+ic(i)+'<span>'+t+'<small>'+s+'</small></span>'+(e||'')+'</div>';
 function wave(h){const mx=Math.max(1,...h),n=h.length-1||1,p=h.map((v,i)=>[(i*600/n).toFixed(1),(190-v/mx*170).toFixed(1)]);let d='M'+p[0];for(let i=1;i<p.length;i++){const m=((+p[i-1][0]+(+p[i][0]))/2).toFixed(1);d+='C'+m+','+p[i-1][1]+' '+m+','+p[i][1]+' '+p[i]}
@@ -613,8 +621,8 @@ function wave(h){const mx=Math.max(1,...h),n=h.length-1||1,p=h.map((v,i)=>[(i*60
 function liveView(){const pl=S.accounts.filter(a=>!a.is_owner),ready=pl.filter(a=>a.online&&a.enabled).length,fails=S.accounts.reduce((x,a)=>x+a.fails,0),A=S.archive||{},G=S.gift||{},P=S.probe||{},h=S.history||[],f=h[0];
  return '<div class="bento">'+kpi('کل catch‌ها',fa(S.total))+kpi('۲۴ ساعت اخیر',fa(S.hours.reduce((a,b)=>a+b,0)),'acc')+kpi('اکانت‌های آماده',fa(ready)+' / '+fa(pl.length),'ok')+kpi('catch ناموفق',fa(fails),fails?'bad':'')+
  '<section class="card s8"><h2>catch در ۲۴ ساعت اخیر</h2>'+wave(S.hours)+'<div class="axis mut"><span>-24h</span><span>-12h</span><span>now</span></div></section>'+
- '<section class="card feature s4"><h2>آخرین catch</h2>'+(f?'<button class="zoomable" data-a="hview" data-i="0" aria-label="نمایش عکس">'+pic(f.char_id,1)+'</button><h2>'+esc(f.name)+'</h2><p class="mut">'+esc(f.anime)+'، توسط '+esc(f.account)+'</p><div>'+rb(f.rarity)+'</div>':'<div class="empty">هنوز چیزی ثبت نشده</div>')+'</section>'+
- '<section class="card s7"><h2>catchهای اخیر</h2>'+(h.slice(1,8).map((x,i)=>'<button class="line" data-a="hview" data-i="'+(i+1)+'"><span class="thumb">'+pic(x.char_id,1)+'</span><span><b>'+esc(x.name)+'</b><small>'+esc(x.anime)+'، '+esc(x.account)+' <span class="mono">'+esc(x.char_id)+'</span></small></span>'+rb(x.rarity)+'</button>').join('')||'<div class="empty">هنوز چیزی ثبت نشده</div>')+'</section>'+
+ '<section class="card feature s4"><h2>آخرین catch</h2>'+(f?'<button class="zoomable" data-a="hview" data-i="0" aria-label="نمایش عکس">'+pic(f.char_id,1)+soldB(f)+'</button><h2>'+esc(f.name)+'</h2><p class="mut">'+esc(f.anime)+'، توسط '+esc(f.account)+'</p><div>'+rb(f.rarity)+'</div>':'<div class="empty">هنوز چیزی ثبت نشده</div>')+'</section>'+
+ '<section class="card s7"><h2>catchهای اخیر</h2>'+(h.slice(1,8).map((x,i)=>'<button class="line" data-a="hview" data-i="'+(i+1)+'"><span class="thumb">'+pic(x.char_id,1)+soldB(x)+'</span><span><b>'+esc(x.name)+'</b><small>'+esc(x.anime)+'، '+esc(x.account)+' <span class="mono">'+esc(x.char_id)+'</span></small></span>'+rb(x.rarity)+'</button>').join('')||'<div class="empty">هنوز چیزی ثبت نشده</div>')+'</section>'+
  '<section class="card s5"><h2>کارهای در جریان</h2>'+lineI('archive','آرشیو عکس',A.state?esc(A.state)+(A.sent?'، '+fa(A.sent)+' ارسال':'')+(A.queued?'، '+fa(A.queued)+' در صف':'')+(A.failed?'، '+fa(A.failed)+' ناموفق':''):'خاموش')+lineI('gift','گیفت',G.state?esc(G.state)+(G.total?'، '+fa(G.done||0)+' / '+fa(G.total):''):'بیکار')+lineI('gauge','بررسی لیمیت',P.state?(P.state==='last'||P.state==='next'?'در حال اجرا':esc(P.state)):'انجام نشده')+lineI('broom','Cleanup',S.cleaning?'در حال اجرا':'بیکار')+'</section></div>'}
 const when=t=>new Date(t*1000).toLocaleString('fa-IR',{timeZone:'Asia/Tehran',hour12:false});
 const drawerFx=()=>matchMedia('(max-width:700px)').matches?FX.sheet:FX.slide;
@@ -765,7 +773,7 @@ function gbub(m){const tm='<span class="gt mono">'+gtime(m.at)+'</span>',bot=esc
  if(m.kind==='switch')return '<div class="gsw"><span>'+ic('shuf')+' گروه عوض شد'+(m.text?' · '+esc(m.text):'')+'</span>'+tm+'</div>';
  if(m.kind==='cmd')return '<div class="gm me"><b class="gn">'+esc(m.by||'؟')+'</b><div class="gtx mono">'+esc(m.text)+'</div><div class="gf">'+(m.reply?'<span class="mono">↩ #'+m.reply+'</span>':'<span></span>')+tm+'</div></div>';
  if(m.kind==='spawn')return '<div class="gm bot"><b class="gn">'+bot+'</b><div class="gtx">'+(TIERS.some(t=>t[0]===m.tier)?tierIc(m.tier)+' ':'')+esc(m.text)+'</div><div class="gf"><span class="mono">#'+m.msg+'</span>'+tm+'</div></div>';
- if(m.kind==='caught')return '<div class="gm bot won"><b class="gn">'+bot+'</b><div class="gwin">'+(m.char_id?'<button type="button" class="thumb gthumb" data-a="gview" data-id="'+esc(m.char_id)+'" data-mid="'+m.id+'" aria-label="باز کردن عکس '+esc(m.name||'')+'" title="باز کردن عکس">'+pic(m.char_id,1)+'</button>':'')+'<div><b>'+esc(m.name||'؟')+'</b><div class="mut">'+esc(m.anime||'')+'</div><div>'+(m.rarity?rb(m.rarity):'')+'</div>'+(m.char_id?'<div class="gid"><span class="mono">ID '+esc(m.char_id)+'</span>'+(m.n?'<span class="gn-times">'+fa(m.n)+' بار گرفته‌شده</span>':'')+'</div>':'')+'</div></div><div class="gf"><span>'+ic('chk')+' '+esc(m.by||'')+'</span>'+tm+'</div></div>';
+ if(m.kind==='caught')return '<div class="gm bot won"><b class="gn">'+bot+'</b><div class="gwin">'+(m.char_id?'<button type="button" class="thumb gthumb" data-a="gview" data-id="'+esc(m.char_id)+'" data-mid="'+m.id+'" aria-label="باز کردن عکس '+esc(m.name||'')+'" title="باز کردن عکس">'+pic(m.char_id,1)+soldB(m)+'</button>':'')+'<div><b>'+esc(m.name||'؟')+'</b><div class="mut">'+esc(m.anime||'')+'</div><div>'+(m.rarity?rb(m.rarity):'')+'</div>'+(m.char_id?'<div class="gid"><span class="mono">ID '+esc(m.char_id)+'</span>'+(m.n?'<span class="gn-times">'+fa(m.n)+' بار گرفته‌شده</span>':'')+(m.sold?'<span class="gn-times bad">'+fa(m.sold)+' فروخته‌شده</span>':'')+'</div>':'')+'</div></div><div class="gf"><span>'+ic('chk')+' '+esc(m.by||'')+'</span>'+tm+'</div></div>';
  return '<div class="gm bot dim"><b class="gn">'+bot+'</b><div class="gtx">'+esc(m.text)+'</div><div class="gf"><span class="mono">'+(m.reply?'↩ #'+m.reply:'')+'</span>'+tm+'</div></div>'}
 function glink(l){return l?'<div class="glink"><a class="mono" href="'+esc(l)+'" target="_blank" rel="noopener">'+esc(l.replace('https://',''))+'</a><button class="btn sm" data-a="gcopy" data-v="'+esc(l)+'">کپی</button></div>':'<p class="mut"><small>لینکی پیدا نشد (owner باید ادمین گروه باشد).</small></p>'}
 function gtile(cls,tag,title,sub,link,side){return '<article class="gt-card '+cls+'"><div class="gt-head"><span class="gt-av">'+esc(Array.from(String(title||'؟').normalize('NFKC').replace(/[^\p{L}\p{N}]/gu,''))[0]||'؟')+'</span><div class="gt-name"><small>'+tag+'</small><b dir="auto">'+esc(title||'بدون نام')+'</b></div>'+(side||'')+'</div><p class="mut">'+sub+'</p>'+(link?glink(link):'')+'</article>'}
@@ -1065,7 +1073,7 @@ function colGrid(){const g=$('#cgrid'),m=$('#cmore');if(!g)return;let more=false
  if(!col.chars){g.innerHTML=col.err?'':SKG();m.innerHTML='';return}
  const s=col.cq.trim().toLowerCase(),l=col.chars.filter(c=>(col.rar==='all'||(c.rarity||'?')===col.rar)&&(!s||(c.name+' '+c.char_id).toLowerCase().includes(s)));
  col.shown=l.slice(0,col.clim);more=l.length>col.clim;g.className='cgrid';
- g.innerHTML=col.shown.map((c,i)=>'<button class="char'+(col.sel.has(c.char_id)?' picked':'')+(SAVED.has(c.char_id)?' saved':'')+'" data-a="cview" data-i="'+i+'" data-id="'+esc(c.char_id||'')+'">'+(col.selmode?'<i class="ck"></i>':'')+pic(c.char_id,c.img)+'<b>'+esc(c.name||'?')+'</b><span class="row"><span class="mono mut">'+esc(c.char_id||'—')+'</span>'+rb(c.rarity)+'</span></button>').join('')||'<div class="empty" style="grid-column:1/-1">کاراکتری پیدا نشد</div>';
+ g.innerHTML=col.shown.map((c,i)=>'<button class="char'+(col.sel.has(c.char_id)?' picked':'')+(SAVED.has(c.char_id)?' saved':'')+'" data-a="cview" data-i="'+i+'" data-id="'+esc(c.char_id||'')+'">'+(col.selmode?'<i class="ck"></i>':'')+pic(c.char_id,c.img)+soldB(c)+profB(c)+'<b>'+esc(c.name||'?')+'</b><span class="row"><span class="mono mut">'+esc(c.char_id||'—')+'</span>'+rb(c.rarity)+'</span></button>').join('')||'<div class="empty" style="grid-column:1/-1">کاراکتری پیدا نشد</div>';
  m.innerHTML=more?'<p style="text-align:center"><button class="btn" data-a="cmore">نمایش بیشتر ('+fa(l.length-col.clim)+')</button></p>':'';observe()}
 function colSearch(){clearTimeout(col.st);const q=col.aq.trim();
  if(!q||(!/^[0-9۰-۹]+$/.test(q)&&q.length<2)){col.sr=null;col.sq='';csearchRender();return}
@@ -1074,7 +1082,7 @@ function colSearch(){clearTimeout(col.st);const q=col.aq.trim();
 function csearchRender(){const b=$('#csearch');if(!b)return;
  if(col.view!=='list'||!col.sr||!col.sr.length){b.innerHTML='';return}
  col.shown=col.sr;
- b.innerHTML='<h3 style="margin:4px 0 10px;font-size:14px">کاراکترها <span class="badge acc">'+fa(col.sr.length)+'</span></h3><div class="cgrid" style="margin-bottom:18px">'+col.sr.map((c,i)=>'<button class="char" data-a="cview" data-i="'+i+'">'+pic(c.char_id,c.img)+'<b>'+esc(c.name||'?')+'</b><span class="row"><span class="mono mut">'+esc(c.char_id||'—')+'</span>'+rb(c.rarity)+'</span><small class="mut">'+esc(c.anime||'')+'</small></button>').join('')+'</div>';observe()}
+ b.innerHTML='<h3 style="margin:4px 0 10px;font-size:14px">کاراکترها <span class="badge acc">'+fa(col.sr.length)+'</span></h3><div class="cgrid" style="margin-bottom:18px">'+col.sr.map((c,i)=>'<button class="char" data-a="cview" data-i="'+i+'">'+pic(c.char_id,c.img)+soldB(c)+profB(c)+'<b>'+esc(c.name||'?')+'</b><span class="row"><span class="mono mut">'+esc(c.char_id||'—')+'</span>'+rb(c.rarity)+'</span><small class="mut">'+esc(c.anime||'')+'</small></button>').join('')+'</div>';observe()}
 function observe(){if(io)io.disconnect();if(!('IntersectionObserver' in window)){$$('#view .pic[data-img]').forEach(p=>loadPic(p));return}
  io=new IntersectionObserver(es=>es.forEach(en=>{if(en.isIntersecting){io.unobserve(en.target);loadPic(en.target)}}),{rootMargin:'400px'});$$('#view .pic[data-img]').forEach(p=>io.observe(p))}
 async function loadPic(p,n=0){try{const u=await getImage(p.dataset.img,'s',()=>p.isConnected);p.classList.add('done');if(!u){const id=p.dataset.img;IMG.none.add(id);if(n<3)setTimeout(()=>{IMG.none.delete(id);if(p.isConnected)loadPic(p,n+1)},[3000,10000,30000][n])}p.innerHTML=u?'<img class="new" src="'+u+'" alt="" decoding="async">':'<span class="ph mut">بدون تصویر</span>'}
@@ -1220,6 +1228,7 @@ rotcheck(v,t){act(t,()=>api('/api/rotate/check',{}),'بررسی اکانت‌ه�
 supdel(v){const l=supList(Object.assign({},S.settings,dirty).supreme_groups);l.splice(+v,1);supSet(l)},
 /* collection */
 hview(v,t){openViewer(S.history,+t.dataset.i,t)},
+cprof(v){CP.profile&&CP.profile(v)},
 gview(v,t){const id=t.dataset.id;if(IMG.none.has(id))return toast('تصویری برای این کاراکتر ذخیره نشده',1);
  const bad=t.querySelector('.pic.fail');if(bad){bad.classList.remove('done','fail');bad.innerHTML='<span class="ph mut">'+ic('image')+'</span>';loadPic(bad);return}
  const list=GRP.items.filter(m=>m.kind==='caught'&&m.char_id).reverse().map(m=>({char_id:m.char_id,name:m.name,rarity:m.rarity,anime:m.anime,account:m.by,at:m.at,n:m.n,img:true,mid:String(m.id)}));
@@ -1393,7 +1402,7 @@ const viewPicture=openViewer;
 window.CP={get S(){return S},api,esc,toast,go,animeSlug,viewer:viewPicture,profile:null,LOGO,header:()=>header(),get page(){return page},get arg(){return xarg},setArg(v){xarg=v;history.replaceState(null,'',pathNow())},setPar(v){xpar=v},
  ic,tierIc,rb,fa,inFx,outFx,FX,fly,RM,EASE_IN,EASE_OUT,PILL,place,loadPic,getImage,IMG,closeViewer,
  get lite(){return document.documentElement.classList.contains('lite')}};
-openViewer=(list,i,el)=>{const c=list&&list[i];c&&c.char_id&&CP.profile?(CP.remember(list),CP.profile(c.char_id,list.map(x=>x.char_id).filter(Boolean),el)):viewPicture(list,i,el)};
+openViewer=(list,i,el)=>{const c=list&&list[i],t=c&&(c.base||c.char_id);t&&CP.profile?(CP.remember(list),CP.profile(t,list.map(x=>x.base||x.char_id).filter(Boolean),el)):viewPicture(list,i,el)};
 })();
 </script><script src="/market.js"></script>
 </body></html>

@@ -7,7 +7,7 @@ import sqlite3
 import threading
 import time
 
-from parsing import clean_anime
+from parsing import base_name, clean_anime
 
 DEFAULTS = {
     "group_id": "",
@@ -45,6 +45,7 @@ MIGRATIONS = (
     ("accounts", "speed_fixed", "INTEGER DEFAULT 10"),
     ("accounts", "catch_mode", "TEXT DEFAULT 'default'"),  # which spawns this account may catch (see engine.CATCH_MODES)
     ("history", "gifted", "INTEGER DEFAULT 0"),           # 1 = this character was given away with /cgift
+    ("history", "base", "TEXT DEFAULT ''"),                # the plain name (emoji/decoration removed): groups the variants of one character
     ("history", "msg_key", "TEXT"),                       # '<group>:<message id>' of the game's success message
     ("accounts", "limit_until", "REAL DEFAULT 0"),        # wall-clock time until which the game limits this account
     ("accounts", "username", "TEXT DEFAULT ''"),         # current @username, refreshed every minute
@@ -151,6 +152,13 @@ class DB:
             # One success message of the game is one history row, however often it is seen.
             self.con.execute("CREATE UNIQUE INDEX IF NOT EXISTS history_msg_key ON history(msg_key) "
                              "WHERE msg_key IS NOT NULL")
+            # The variant groups: every stored name gets its plain base ('【🗿】Boa Hancock' -> 'boa hancock').
+            self.con.execute("CREATE INDEX IF NOT EXISTS history_base ON history(base)")
+            for row in self.con.execute("SELECT id,name FROM history WHERE COALESCE(base,'')='' "
+                                        "AND COALESCE(name,'')!=''").fetchall():
+                b = base_name(row["name"])
+                if b:
+                    self.con.execute("UPDATE history SET base=? WHERE id=?", (b, row["id"]))
         # A second, read-only connection for the web panel: with WAL it never waits for the engine's writes.
         self.rcon = None
         if self.wal:
@@ -238,10 +246,10 @@ class DB:
         One transaction: the score and the history row are never out of step."""
         with self.lock, self.con:
             cur = self.con.execute(
-                "INSERT OR IGNORE INTO history(at,account_id,account,name,char_id,rarity,anime,msg_key) "
-                "VALUES(?,?,?,?,?,?,?,?)",
+                "INSERT OR IGNORE INTO history(at,account_id,account,name,char_id,rarity,anime,base,msg_key) "
+                "VALUES(?,?,?,?,?,?,?,?,?)",
                 (time.time(), acc["id"], acc["name"], d["name"], d["char_id"], d["rarity"], d["anime"],
-                 d.get("msg_key")))
+                 base_name(d["name"]), d.get("msg_key")))
             if cur.rowcount == 0:
                 return False
             self.con.execute("UPDATE accounts SET catches=catches+1, score=score+1 WHERE id=?", (acc["id"],))

@@ -154,9 +154,10 @@ async def sync_archive(engine):
     for (aid, char_id), items in found.items():
         missing = len(items) - have[(aid, char_id)]
         for at, d in sorted(items, key=lambda x: x[0])[:max(0, missing)]:
-            engine.db.run("INSERT INTO history(at,account_id,account,name,char_id,rarity,anime,gifted) "
-                          "VALUES(?,?,?,?,?,?,?,0)",
-                          (at, aid, name_of[aid], d["name"], d["char_id"], d["rarity"], d["anime"]))
+            engine.db.run("INSERT INTO history(at,account_id,account,name,char_id,rarity,anime,gifted,base) "
+                          "VALUES(?,?,?,?,?,?,?,?,?)",
+                          (at, aid, name_of[aid], d["name"], d["char_id"], d["rarity"], d["anime"], 0,
+                           parsing.base_name(d["name"])))
             added += 1
     _last_sync = time.monotonic()
     return added
@@ -241,7 +242,7 @@ async def to_input(client, entity):
 
 
 async def note_gift(engine, ctx, acc, item):
-    """Edit the archive message of this catch so it names the new owner."""
+    """Edit the archive message of this catch so it names the new owner and is tagged SOLD."""
     if not ctx or not ctx.get("archive"):
         return
     client, label = ctx["client"], "\n🎁 Gifted to: "
@@ -256,7 +257,8 @@ async def note_gift(engine, ctx, acc, item):
         if ctx.get("user"):
             entities.append(types.InputMessageEntityMentionName(
                 archive.u16(text + label), archive.u16(ctx["name"]), ctx["user"]))
-        await client.edit_message(ctx["archive"], msg.id, text + label + ctx["name"],
+        # everything is appended, so the offsets of the old entities stay correct
+        await client.edit_message(ctx["archive"], msg.id, text + label + ctx["name"] + "\n🟥 SOLD",
                                   formatting_entities=entities)
         return
     engine.log(f"🎁 Archive message {item['name'] or '?'} (ID {item['char_id']}) not found; not edited")
@@ -288,6 +290,26 @@ async def edit_worker(engine, ctx):
 def has_button(message, word):
     return any(word in parsing.normalize(getattr(b, "text", "") or "")
                for row in (getattr(message, "buttons", None) or []) for b in row)
+
+
+async def market_ctx(engine, dst):
+    """An archive-edit context for the black market: after every hand-over the archive caption names the
+    new owner and is tagged SOLD (the same background worker as the group gift run uses).
+    An archive that is not set or unreachable never blocks the transfer itself."""
+    ctx = {"client": None, "archive": None, "name": dst["name"], "user": None, "edits": asyncio.Queue()}
+    _, boss = engine.owner()
+    ctx["client"] = boss
+    try:
+        ctx["user"] = await boss.get_input_entity(dst["tg_id"])
+    except Exception:
+        pass        # the new owner is then named without a profile link
+    raw = engine.db.settings()["archive_group"].strip()
+    if raw:
+        try:
+            ctx["archive"] = await archive.resolve_target(boss, raw)
+        except Exception as e:
+            engine.log(f"🕶 Archive group unavailable; SOLD is not written ({type(e).__name__}: {e})")
+    return ctx
 
 
 def shown_rarities(text):

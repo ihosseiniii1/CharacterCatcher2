@@ -96,9 +96,10 @@ async def run(engine):
         rows = engine.db.rows("SELECT * FROM history")
         add, remove = compare(rows, items, began - YOUNG)
         for d in add:
-            engine.db.run("INSERT INTO history(at,account_id,account,name,char_id,rarity,anime,gifted) "
-                          "VALUES(?,?,?,?,?,?,?,?)", (d["at"], d["aid"], d["catcher"], d["name"],
-                                                      d["char_id"], d["rarity"], d["anime"], d["gifted"]))
+            engine.db.run("INSERT INTO history(at,account_id,account,name,char_id,rarity,anime,gifted,base) "
+                          "VALUES(?,?,?,?,?,?,?,?,?)", (d["at"], d["aid"], d["catcher"], d["name"],
+                                                        d["char_id"], d["rarity"], d["anime"], d["gifted"],
+                                                        parsing.base_name(d["name"])))
         if remove:
             os.makedirs(os.path.dirname(REMOVED), exist_ok=True)
             with open(REMOVED, "a", encoding="utf-8") as f:

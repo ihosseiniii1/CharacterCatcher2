@@ -105,6 +105,22 @@ def clean_anime(name: str) -> str:
     return _PAGE_SUFFIX.sub("", name).strip()
 
 
+# Everything that is not a letter, a digit, a space or a hyphen is decoration the game puts around a
+# name: emojis (🗿 🍷), brackets (【 】), marks, separators. Variants of one character carry them.
+_DECORATION = re.compile(r"[^\w\s-]", re.UNICODE)
+
+
+def base_name(text: str) -> str:
+    """The plain character name behind the game's decorated ones:
+    '【🗿】Boa Hancock' / '🗿 Boa Hancock' / 'Boa Hancock' all give the same base.
+    Emojis, brackets and symbols are dropped; letters of any script, digits, hyphens and spaces stay.
+    The result is case-folded, so the profiles can group every variant of one character under one name."""
+    text = unicodedata.normalize("NFKC", text or "")
+    text = "".join(c for c in text if unicodedata.category(c) not in ("Cf", "Mn"))
+    text = _DECORATION.sub(" ", text.replace("_", " "))
+    return re.sub(r"\s+", " ", text).strip().casefold()
+
+
 def parse_details(text: str) -> dict:
     """Extract name, id, rarity and anime from the success message."""
     out = {"name": "", "char_id": "", "rarity": "", "anime": ""}
