@@ -11,6 +11,7 @@ from telethon import errors, utils
 from telethon.tl import functions
 
 import gifts
+import joins
 
 DEFAULT_TARGET = 338266658      # @iHobit
 
@@ -74,6 +75,17 @@ async def bot_username(engine, client):
     raise ValueError("ربات بازی پیدا نشد؛ اکانت اصلی باید آنلاین باشد")
 
 
+async def joined_chat(client, code, result):
+    """The joined group, as this account sees it (its own access hash)."""
+    joins.check_result(result)
+    # Old layers: result.chats. New layers: result.updates.chats, which may be absent.
+    chats = getattr(getattr(result, "updates", result), "chats", None)
+    if chats:
+        return chats[0]
+    info = await client(functions.messages.CheckChatInviteRequest(code))
+    return info.chat
+
+
 async def run(engine, acc, dst, ids):
     job, client, channel, keep = engine.market, None, None, False
     try:
@@ -87,8 +99,9 @@ async def run(engine, acc, dst, ids):
         peer = utils.get_input_peer(made.chats[0])
         await client(functions.channels.InviteToChannelRequest(channel, [bot]))
         link = (await client(functions.messages.ExportChatInviteRequest(peer))).link
-        joined = await other(functions.messages.ImportChatInviteRequest(link.rsplit("/", 1)[-1].lstrip("+")))
-        anchor = await other.send_message(utils.get_input_peer(joined.chats[0]), "🎁")
+        code = link.rsplit("/", 1)[-1].lstrip("+")
+        joined = await other(functions.messages.ImportChatInviteRequest(code))
+        anchor = await other.send_message(utils.get_input_peer(await joined_chat(other, code, joined)), "🎁")
         await asyncio.sleep(2)
         for n, cid in enumerate(ids):
             rows = engine.db.rows("SELECT id,name,char_id,rarity,anime FROM history WHERE account_id=? AND char_id=? "

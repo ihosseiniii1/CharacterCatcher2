@@ -70,6 +70,7 @@ button.line{width:100%;text-align:start}
 .seg button{position:relative;z-index:1;padding:4px 16px;border-radius:99px;color:var(--mut);transition:color .3s}.seg button[aria-pressed=true]{color:var(--acc);font-weight:700}
 .pill{position:absolute;top:0;left:0;width:0;height:0;border-radius:99px;opacity:0;pointer-events:none;will-change:transform;transition:transform .5s cubic-bezier(.3,1.3,.5,1),width .5s cubic-bezier(.3,1.3,.5,1),opacity .2s}
 .seg .pill{background:var(--solid);box-shadow:0 4px 12px -6px #0005}
+.rail>.pill:not([data-on])~.nav[aria-current],.tabbar>.pill:not([data-on])~.nav[aria-current]{background:linear-gradient(120deg,var(--acc),var(--acc2))}
 .rail .pill,.tabbar .pill{background:linear-gradient(120deg,var(--acc),var(--acc2));box-shadow:0 8px 18px -8px var(--acc)}
 .chips{display:flex;gap:6px;flex-wrap:wrap}
 label.chip{display:inline-flex;gap:7px;align-items:center;border-radius:99px;padding:4px 14px;background:var(--surf2);transition:background .2s,color .2s}
@@ -504,6 +505,13 @@ const PILL='<i class="pill"></i>';
 function place(instant){document.querySelectorAll('.seg,.rail,.tabbar').forEach(c=>{const p=c.querySelector(':scope>.pill'),b=c.querySelector('[aria-pressed=true],[aria-current=page]');if(!p)return;if(!b||!b.offsetWidth){p.style.opacity=0;return}
  const now=instant||!p.dataset.on;if(now){p.style.transition='none';p.dataset.on=1}p.style.width=b.offsetWidth+'px';p.style.height=b.offsetHeight+'px';p.style.transform='translate('+b.offsetLeft+'px,'+b.offsetTop+'px)';p.style.opacity=1;if(now){p.offsetWidth;p.style.transition=''}})}
 let rev=0,layerTok=0,lastPage='';
+/* the menu pill follows its item even when the item moves or changes after the first placement
+   (late fonts, labels shown or hidden, a page change): watch the menus and place it again */
+(()=>{let raf=0;const again=()=>{cancelAnimationFrame(raf);raf=requestAnimationFrame(()=>place())};
+ const ro=window.ResizeObserver&&new ResizeObserver(again),seen=new WeakSet();
+ new MutationObserver(()=>{ro&&document.querySelectorAll('.rail,.rail>.nav,.tabbar,.tabbar>.nav').forEach(e=>{if(!seen.has(e)){seen.add(e);ro.observe(e)}});again()})
+  .observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['aria-current']});
+ addEventListener('pageshow',again);document.addEventListener('visibilitychange',again)})();
 function keepPills(root,render){const old=[...root.querySelectorAll('.seg>.pill')].map(p=>[p.style.width,p.style.height,p.style.transform,p.dataset.on]);render();
  root.querySelectorAll('.seg>.pill').forEach((p,i)=>{const o=old[i];if(!o||!o[3])return;p.style.transition='none';[p.style.width,p.style.height,p.style.transform]=o;p.style.opacity=1;p.dataset.on=1;p.offsetWidth;p.style.transition=''})}
 function reveal(v){if(RM.matches)return;[...v.querySelectorAll('.bento>*,.grid>*,.alist>*,.agrid>*,.tiles>*,.acards>*,.cgrid>*'),...[...v.children].filter(e=>!e.matches('.bento,#col,#xp'))].slice(0,30).forEach((el,i)=>el.animate(FX.rise,{duration:420,delay:Math.min(i,10)*40,easing:EASE_IN,fill:'backwards'}));
