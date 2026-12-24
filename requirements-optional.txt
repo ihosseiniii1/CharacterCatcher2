@@ -1,0 +1,2 @@
+# Optional: much faster Telegram encryption. Needs a wheel or a C compiler; skip it if it fails to install.
+cryptg>=0.4

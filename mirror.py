@@ -1,0 +1,131 @@
+"""The archive group is the only list of characters: the history table is made to match it.
+
+Only the archive group that is set NOW counts. A character in the history without a message there is
+removed (also everything that came from an earlier archive group), an archive message without a history
+row is added. Nothing is removed unless the whole archive was read, or for a catch of the last few minutes
+(it may still be on its way). Removed rows are written to data/removed_history.jsonl first."""
+import asyncio
+import json
+import os
+import time
+
+from telethon import types
+
+import archive
+import parsing
+
+EVERY = 600         # seconds between two comparisons
+FIRST = 60          # the first one this long after the program starts
+YOUNG = 600         # catches newer than this may still be on their way to the archive
+REMOVED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "removed_history.jsonl")
+
+
+def key_of(char_id, name):
+    return str(char_id) if char_id else "name:" + (name or "").casefold()
+
+
+async def read_archive(client, target):
+    """Every character message of the archive. Any error raises: a partial list is never used."""
+    items = []
+    async for msg in client.iter_messages(target, wait_time=1):
+        text = msg.raw_text or ""
+        plain = parsing.normalize(text)
+        if "caught by" not in plain:
+            continue
+        details = parsing.parse_details(text)
+        if not (details["char_id"] or details["name"] not in ("", "?")):
+            continue
+        uid = next((e.user_id for e in (msg.entities or [])
+                    if isinstance(e, types.MessageEntityMentionName)), None)
+        catcher = next((line.split(":", 1)[1].strip() for line in text.splitlines()
+                        if "caught by:" in parsing.normalize(line)), "")
+        items.append(dict(details, uid=uid, catcher=catcher, at=msg.date.timestamp(),
+                          gifted=int("gifted to" in plain)))
+    return items
+
+
+def compare(rows, items, cutoff):
+    """-> (archive items to add, history rows to remove). Copies of one character are counted."""
+    have, extra = {}, []
+    for row in rows:
+        have.setdefault(key_of(row["char_id"], row["name"]), []).append(row)
+    unmatched = []
+    for item in items:          # first the row of the same account...
+        group = have.get(key_of(item["char_id"], item["name"]), [])
+        row = next((r for r in group if item["aid"] and r["account_id"] == item["aid"]), None)
+        if row is None:
+            unmatched.append(item)
+        else:
+            group.remove(row)
+    for item in unmatched:      # ...then any row of the same character
+        group = have.get(key_of(item["char_id"], item["name"]), [])
+        if group:
+            group.pop(0)
+        else:
+            extra.append(item)
+    remove = [r for group in have.values() for r in group if (r["at"] or 0) < cutoff]
+    return extra, remove
+
+
+async def run(engine):
+    """-> (added, removed)."""
+    lock = engine.mirror_lock
+    async with lock:
+        raw = engine.db.settings()["archive_group"].strip()
+        if not raw or (engine.gift_task and not engine.gift_task.done()):
+            return 0, 0
+        _, client = engine.owner()
+        target = await archive.resolve_target(client, raw)
+        began = time.time()
+        items = await read_archive(client, target)
+        if engine.db.settings()["archive_group"].strip() != raw:
+            return 0, 0         # the archive was changed while it was read: the next run takes the new one
+
+        accounts = engine.db.rows("SELECT id,tg_id,name FROM accounts")
+        by_tg = {a["tg_id"]: a for a in accounts}
+        for item in items:
+            acc = by_tg.get(item["uid"])
+            if acc is None and item["uid"] is None:
+                same = [a for a in accounts if a["name"] == item["catcher"]]
+                acc = same[0] if len(same) == 1 else None
+            item["aid"] = acc["id"] if acc else 0
+            if acc:
+                item["catcher"] = acc["name"]
+
+        rows = engine.db.rows("SELECT * FROM history")
+        add, remove = compare(rows, items, began - YOUNG)
+        for d in add:
+            engine.db.run("INSERT INTO history(at,account_id,account,name,char_id,rarity,anime,gifted) "
+                          "VALUES(?,?,?,?,?,?,?,?)", (d["at"], d["aid"], d["catcher"], d["name"],
+                                                      d["char_id"], d["rarity"], d["anime"], d["gifted"]))
+        if remove:
+            os.makedirs(os.path.dirname(REMOVED), exist_ok=True)
+            with open(REMOVED, "a", encoding="utf-8") as f:
+                f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in remove)
+            for r in remove:
+                engine.db.run("DELETE FROM history WHERE id=?", (r["id"],))
+        if add or remove:
+            engine.log(f"📚 Archive sync: {len(add)} characters added, {len(remove)} removed")
+        return len(add), len(remove)
+
+
+async def loop(engine):
+    """Shortly after the start, then every EVERY seconds, and at once when the archive group is changed."""
+    wait = FIRST
+    while True:
+        try:
+            await asyncio.wait_for(engine.mirror_now.wait(), wait)
+        except asyncio.TimeoutError:
+            pass
+        engine.mirror_now.clear()
+        wait = EVERY
+        try:
+            if engine.owner_online():
+                await run(engine)
+            else:
+                wait = FIRST
+        except asyncio.CancelledError:
+            raise
+        except Exception as ex:
+            engine.log(f"📚 Archive sync failed ({type(ex).__name__}: {ex}); nothing was removed")
+            wait = FIRST

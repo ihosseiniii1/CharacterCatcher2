@@ -1,0 +1,6 @@
+telethon>=1.36,<2
+flask>=3.0
+python-dotenv>=1.0
+PySocks>=1.7
+cryptography>=42
+uvloop>=0.19; sys_platform != "win32"
