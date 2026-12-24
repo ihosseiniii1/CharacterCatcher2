@@ -12,7 +12,7 @@ import card
 import joins
 import parsing
 
-PAUSE = 3           # seconds between two archive messages (a group takes about 20 per minute)
+PAUSE = 0.8         # seconds between two archive messages; a FloodWait is waited out
 MAX_WAIT = 300      # a longer FloodWait stops the archive until it is restarted
 
 
@@ -116,6 +116,10 @@ async def send_item(engine, client, target, group, message):
             user = None     # profile not known to the owner: the name is sent without a link
 
     info = dict(details, catcher=name)
+    import botarchive       # here, not at the top: botarchive imports this module
+    if botarchive.owns(engine, target):
+        await botarchive.post_new(engine, client, target, info, media, catcher if user else None)
+        return
     try:
         await card.post(client, target, info, media, user)
     except STOP + (errors.FloodWaitError,):
@@ -129,12 +133,12 @@ async def send_item(engine, client, target, group, message):
 async def deliver(engine, client, target, group, src, dst, message, seen):
     """Send one success message. True when it is archived, False when it failed (logged)."""
     stats = engine.archive_stats
-    for attempt in (1, 2):
+    for attempt in range(1, 7):
         try:
             await send_item(engine, client, target, group, message)
             break
         except errors.FloodWaitError as e:
-            if e.seconds > MAX_WAIT or attempt == 2:
+            if e.seconds > MAX_WAIT or attempt == 6:
                 raise
             before = stats.get("state")
             stats["state"] = f"Waiting {e.seconds}s"

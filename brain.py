@@ -31,7 +31,7 @@ _state = {"floods": deque(), "decisions": 0}
 def pace(engine):
     """The active pace profile 0/1/2 (settings key `pace`, default 1 = تند)."""
     try:
-        return max(0, min(2, int(engine.db.settings().get("pace", "1"))))
+        return max(0, min(2, int(engine.db.settings().get("pace", "2"))))
     except (ValueError, TypeError):
         return 1
 

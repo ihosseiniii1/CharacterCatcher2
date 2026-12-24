@@ -13,8 +13,9 @@ import archive
 import card
 import host
 import parsing
+import status
 
-EVERY = 600         # seconds between two comparisons
+EVERY = 300         # seconds between two comparisons
 FIRST = 60          # the first one this long after the program starts
 YOUNG = 600         # catches newer than this may still be on their way to the archive
 REMOVED = os.path.join(host.DATA_DIR, "removed_history.jsonl")
@@ -27,7 +28,7 @@ def key_of(char_id, name):
 async def read_archive(client, target):
     """Every character message of the archive. Any error raises: a partial list is never used."""
     items = []
-    async for msg in client.iter_messages(target, wait_time=1):
+    async for msg in client.iter_messages(target, wait_time=0):
         text = card.text_of(msg)
         plain = parsing.normalize(text)
         if "caught by" not in plain:
@@ -35,11 +36,11 @@ async def read_archive(client, target):
         details = parsing.parse_details(text)
         if not (details["char_id"] or details["name"] not in ("", "?")):
             continue
-        uid = card.mentions_of(msg)["catcher"]
-        catcher = next((line.split(":", 1)[1].strip() for line in text.splitlines()
-                        if "caught by:" in parsing.normalize(line)), "")
-        items.append(dict(details, uid=uid, catcher=catcher, at=msg.date.timestamp(),
-                          gifted=int("gifted to" in plain)))
+        who, info = card.mentions_of(msg), card.info_of(msg)
+        items.append(dict(details, uid=status.holder_tg(msg, info) or who["catcher"], catcher=info["catcher"],
+                          catcher_uid=who["catcher"], to_uid=who["gifted"], to_name=info["gifted"] or "",
+                          status=info["status"], msg=msg, at=msg.date.timestamp(),
+                          gifted=int(info["status"] == "SOLD")))
     return items
 
 
@@ -66,12 +67,14 @@ def compare(rows, items, cutoff):
     return extra, remove
 
 
-async def run(engine):
-    """-> (added, removed)."""
+async def run(engine, force=False):
+    """-> (added, removed). Also brings the SOLD / GIFTED marks of the archive up to date.
+    force: the gift job itself asks, before it starts."""
     lock = engine.mirror_lock
     async with lock:
         raw = engine.db.settings()["archive_group"].strip()
-        if not raw or (engine.gift_task and not engine.gift_task.done()):
+        jobs = (engine.gift_task, getattr(engine, "market_task", None))
+        if not raw or (not force and any(t and not t.done() for t in jobs)):
             return 0, 0
         _, client = engine.owner()
         target = await archive.resolve_target(client, raw)
@@ -82,22 +85,26 @@ async def run(engine):
 
         accounts = engine.db.rows("SELECT id,tg_id,name FROM accounts")
         by_tg = {a["tg_id"]: a for a in accounts}
+        by_id = {a["tg_id"]: a["id"] for a in accounts}
         for item in items:
             acc = by_tg.get(item["uid"])
             if acc is None and item["uid"] is None:
                 same = [a for a in accounts if a["name"] == item["catcher"]]
                 acc = same[0] if len(same) == 1 else None
             item["aid"] = acc["id"] if acc else 0
+            item["moved"] = int(item["status"] == "GIFTED")
+            item["origin"] = by_id.get(item["catcher_uid"], 0) if item["moved"] else None
             if acc:
                 item["catcher"] = acc["name"]
 
         rows = engine.db.rows("SELECT * FROM history")
         add, remove = compare(rows, items, began - YOUNG)
         for d in add:
-            engine.db.run("INSERT INTO history(at,account_id,account,name,char_id,rarity,anime,gifted,base) "
-                          "VALUES(?,?,?,?,?,?,?,?,?)", (d["at"], d["aid"], d["catcher"], d["name"],
-                                                        d["char_id"], d["rarity"], d["anime"], d["gifted"],
-                                                        parsing.base_name(d["name"])))
+            engine.db.run("INSERT INTO history(at,account_id,account,name,char_id,rarity,anime,gifted,base,"
+                          "moved,origin_id,to_name,to_tg) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                          (d["at"], d["aid"], d["catcher"], d["name"], d["char_id"], d["rarity"], d["anime"],
+                           d["gifted"], parsing.base_name(d["name"]), d["moved"], d["origin"],
+                           d["to_name"], d["to_uid"] or 0))
         if remove:
             os.makedirs(os.path.dirname(REMOVED), exist_ok=True)
             with open(REMOVED, "a", encoding="utf-8") as f:
@@ -106,6 +113,8 @@ async def run(engine):
                 engine.db.run("DELETE FROM history WHERE id=?", (r["id"],))
         if add or remove:
             engine.log(f"📚 Archive sync: {len(add)} characters added, {len(remove)} removed")
+        await status.reconcile(engine, client, target, items)
+        engine.mirror_at = time.monotonic()
         return len(add), len(remove)
 
 

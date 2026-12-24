@@ -67,7 +67,7 @@ const DL='<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v1
 const CPY='<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect class="f" x="8" y="8" width="12" height="12" rx="3"/><rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>';
 const sk=(w,h,r=12)=>'<i class="sk" style="width:'+(typeof w==='number'?w+'px':w)+';height:'+h+'px;border-radius:'+r+'px;flex:none"></i>';
 /* SOLD tag over the picture (the CSS lives in the panel) */
-const soldB=c=>c&&((c.sold>0)||c.gifted==1)?'<i class="soldtag">SOLD'+(c.sold&&c.n&&c.sold<c.n?' ×'+fa(c.sold):'')+'</i>':'';
+const soldB=c=>c&&((c.sold>0)||c.gifted>0)?'<i class="soldtag">SOLD'+(c.sold&&c.n&&c.sold<c.n?' ×'+fa(c.sold):'')+'</i>':'';
 const skRows=n=>Array.from({length:n},()=>'<div class="line">'+sk(42,42,50)+'<span>'+sk('55%',14,8)+sk('30%',11,8)+'</span></div>').join('');
 const skGrid=()=>Array.from({length:8},()=>'<div class="char"><i class="sk" style="height:180px;border-radius:20px"></i><i class="sk" style="width:60%;height:14px;margin-inline:auto"></i></div>').join('');
 const pic=id=>{const u=id&&CP.IMG.mem.get(id+':s');return u&&!CP.IMG.none.has(id)?'<span class="pic done"><img src="'+u+'" alt="" decoding="async"></span>':'<span class="pic" data-img="'+esc(id)+'"><span class="ph mut">'+ic('image')+'</span></span>'};

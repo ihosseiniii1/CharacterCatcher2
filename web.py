@@ -207,7 +207,7 @@ def create_app(db, engine, loop):
                        archive=dict(engine.archive_stats),
                        imgkey=image_key(),
                        gift=dict(engine.gift_stats),
-                       restyle=dict(engine.restyle_stats),
+                       gift_to=(cfg.get("gift_recipient", "").split("|", 2) + ["", "", ""])[:3],
                        botarchive=dict(engine.botarchive_stats),
                        perf=engine.perf_view(),
                        gifting=bool(engine.gift_task and not engine.gift_task.done()),
@@ -277,6 +277,8 @@ def create_app(db, engine, loop):
             wait(call(engine.multi.start))
         if changed & {"rotate_enabled", "rotate_minutes"} and not restart:
             wait(call(engine.rotation.reschedule))      # the timer starts again from now
+        if "gift_link" in changed and data["gift_link"]:
+            wait(call(lambda: engine.spawn_bg(engine.check_gift_link())))     # the recipient is saved now
         if "archive_group" in changed and engine.running and not restart:
             wait(engine.restart_archive())      # only the archive restarts; the catching goes on
         if "archive_group" in changed:
@@ -395,7 +397,7 @@ def create_app(db, engine, loop):
                                                      "ORDER BY COUNT(*) DESC") if slug(r["anime"]) == slug(name)), name)
         rows = db.read("SELECT COALESCE(char_id,'') AS char_id, MAX(name) AS name, MAX(rarity) AS rarity, "
                        "MAX(COALESCE(base,'')) AS base, COUNT(*) AS n, "
-                       "SUM(CASE WHEN COALESCE(gifted,0)=1 THEN 1 ELSE 0 END) AS sold, "
+                       "SUM(CASE WHEN COALESCE(gifted,0)>0 THEN 1 ELSE 0 END) AS sold, "
                        "MAX(CASE WHEN msg_key IS NOT NULL THEN 1 ELSE 0 END) AS src "
                        "FROM history WHERE anime=? COLLATE NOCASE "
                        "GROUP BY CASE WHEN COALESCE(char_id,'')!='' THEN char_id ELSE name END "
@@ -417,7 +419,7 @@ def create_app(db, engine, loop):
         rows = db.read(
             "SELECT COALESCE(char_id,'') AS char_id, MAX(name) AS name, MAX(rarity) AS rarity, "
             "MAX(anime) AS anime, MAX(COALESCE(base,'')) AS base, COUNT(*) AS n, "
-            "SUM(CASE WHEN COALESCE(gifted,0)=1 THEN 1 ELSE 0 END) AS sold FROM history "
+            "SUM(CASE WHEN COALESCE(gifted,0)>0 THEN 1 ELSE 0 END) AS sold FROM history "
             "WHERE (?!='' AND char_id=?) OR (?!='' AND char_id LIKE ? ESCAPE '\\\\') OR name LIKE ? ESCAPE '\\\\' "
             "GROUP BY CASE WHEN COALESCE(char_id,'')!='' THEN char_id ELSE name END "
             "ORDER BY MAX(CASE WHEN char_id=? THEN 1 ELSE 0 END) DESC, name COLLATE NOCASE LIMIT 120",
@@ -497,7 +499,7 @@ def create_app(db, engine, loop):
                          f"WHERE char_id IN ({marks}) ORDER BY at DESC", tuple(ids)):
             row = info.setdefault(r["char_id"], dict(r, n=0, sold=0))     # the newest catch of this character
             row["n"] += 1
-            if r["gifted"] == 1:
+            if r["gifted"]:
                 row["sold"] += 1
         items = [info.get(i) or {"char_id": i, "n": 0} for i in ids]
         page = viewpage.render(items, ids.index(char_id) if char_id in ids else 0, image_key())
@@ -618,16 +620,6 @@ def create_app(db, engine, loop):
             raise ValueError("unknown action")
         return jsonify(ok=True)
 
-    @app.post("/api/restyle/<action>")
-    def restyle_control(action):
-        if action in ("one", "all"):
-            wait(engine.start_restyle(action == "one"))
-        elif action == "cancel":
-            wait(engine.cancel_restyle())
-        else:
-            raise ValueError("unknown action")
-        return jsonify(ok=True)
-
     @app.post("/api/botarchive/<action>")
     def bot_archive_control(action):
         if action not in ("start", "stop"):
@@ -640,6 +632,7 @@ def create_app(db, engine, loop):
                     raise ValueError("No archive group is set")
                 engine.copy_fails.clear()
             engine.db.set("bot_archive_on", "1" if action == "start" else "0")
+            engine.db.set("bot_archive_move", "1" if action == "start" else "")
             engine.botarchive_stats["state"] = "Starting" if action == "start" else "Stopped"
             engine.copy_now.set()
         wait(switch())
@@ -662,7 +655,7 @@ def create_app(db, engine, loop):
         ids = sorted({m["char_id"] for m in feed if m.get("kind") == "caught" and m.get("char_id")})
         if ids:
             counts = {r["char_id"]: r for r in db.read(
-                "SELECT char_id, COUNT(*) AS n, SUM(CASE WHEN COALESCE(gifted,0)=1 THEN 1 ELSE 0 END) AS sold "
+                "SELECT char_id, COUNT(*) AS n, SUM(CASE WHEN COALESCE(gifted,0)>0 THEN 1 ELSE 0 END) AS sold "
                 "FROM history WHERE char_id IN (%s) GROUP BY char_id" % ",".join("?" * len(ids)), tuple(ids))}
             feed = [dict(m, n=counts[m["char_id"]]["n"], sold=counts[m["char_id"]]["sold"] or 0)
                     if m.get("kind") == "caught" and m.get("char_id") and m["char_id"] in counts else m

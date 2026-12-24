@@ -41,7 +41,9 @@ def lines_of(info):
     rows.append(("👤 Caught by", info["catcher"] or "Unknown", "catcher"))
     if info.get("gifted") is not None:
         rows.append(("🎁 Gifted to", info["gifted"] or "?", "gifted"))
-        rows.append(("🟥 Status", "SOLD", None))
+    status = info.get("status") or ("SOLD" if info.get("gifted") is not None else None)
+    if status:
+        rows.append((("🟩" if status == "GIFTED" else "🟥") + " Status", status, None))
     return rows
 
 
@@ -180,7 +182,7 @@ def mentions_of(message):
 def info_of(message):
     text = text_of(message)
     info = parsing.parse_details(text)
-    info["catcher"], info["gifted"] = "", None
+    info["catcher"], info["gifted"], info["status"] = "", None, None
     for line in text.splitlines():
         plain = parsing.normalize(line)
         if ":" not in line:
@@ -189,6 +191,10 @@ def info_of(message):
             info["catcher"] = line.split(":", 1)[1].strip()
         elif "gifted to:" in plain:
             info["gifted"] = line.split(":", 1)[1].strip()
+        elif "status:" in plain:
+            info["status"] = "GIFTED" if "gifted" in plain else "SOLD"
+    if info["status"] is None and info["gifted"] is not None:
+        info["status"] = "SOLD"
     return info
 
 

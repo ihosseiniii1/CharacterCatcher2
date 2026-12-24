@@ -35,13 +35,10 @@ Default = every spawn for normal accounts; the owner only catches ⚜️ 💮 �
 Special spawns go to the owner first, then to accounts dedicated to that tier, then to the rest.
 
 ## Gifts
-Pick one or more levels and press Start gifting. The panel makes a temporary group, every enabled account joins it, and the gifts are sent there one deal at a time: Confirm is pressed again until the receipt arrives, then the next `/cgift` goes out. The target message link only tells the panel who receives. A recipient who is not a panel account gets the invite link and has 10 minutes to join and send a message. The group is deleted at the end, unless a deal closed without a receipt.
+Pick one or more levels and press Start gifting. The panel makes a temporary group, only the accounts holding those characters join it, and several of them gift at once (`GIFT_PARALLEL`, 3-20, default 5), each with one open deal. The group is deleted 10 seconds after the last gift. The target message link (any chat; saved on the Gifts page) only tells the panel who receives. Statuses: **SOLD** = the game says "not found in your harem", or it was given to someone outside the panel; **GIFTED** = handed to another panel account. Archive messages are edited to match. A recipient who is not a panel account gets the invite link and has 10 minutes to join and send a message. The group is deleted at the end, unless a deal closed without a receipt.
 
-## Archive messages
-With Telegram Premium on the owner account every archive message is a rich message (picture + table); without it, a framed caption. Tools → "ظاهر پیام‌های آرشیو" edits the old messages (try one first). Needs Telethon 1.46+.
-
-## Bot archive (tables without Premium)
-Tools → "آرشیو جدولی با ربات". The owner creates a group "ARCHIVE" with the panel bot and account 338266658; the bot copies the whole archive oldest first and then follows it. Keep the panel's archive setting on the old group: it stays the source.
+## Bot archive
+Tools → "آرشیو جدولی با ربات". The bot copies the archive into a new group "ARCHIVE". After every character is verified there, the archive link is replaced, the old group is **deleted** (text backup: `data/old_archive_backup.jsonl`), and the bot writes and edits the archive from then on.
 
 ## Owner wish-list
 Settings → Owner wish-list: one legendary name per line. The owner asks the helper bot together with the other asking accounts. A listed name is caught by the owner; any other answer is sent by a normal account.
@@ -95,7 +92,7 @@ Settings → "Supreme in other groups": switch it on, add links (`https://t.me/+
 - Extra groups: no network call per message (the game bot is compared by id), accounts join in parallel, a reconnected account is detached from its old connection (no duplicate handlers).
 
 ## Update: gifts, offline, picture links
-- **Gifts:** `/cgift ID ID ID` (3 per command, `GIFT_BATCH` in `.env`, 1-5). An account sends its next command only after the "gift info" receipt; many accounts work together (`GIFT_PARALLEL`, default 16). Details in `gifts.py`.
+- **Gifts:** `/cgift ID ID ID` (3 per command, `GIFT_BATCH` in `.env`, 1-5). Details in `gifts.py`.
 - **Picture links:** "Full view" opens `/img/<ID>?size=l&k=<key>` (a real page of the site, no `blob:` address). The key is derived from the panel token and only unlocks pictures.
 - **Offline:** lists and pictures are kept in the browser (IndexedDB). In Collection: Select, "Save in browser", "Download ZIP". `sw.js` lets the panel itself open offline; it needs https or localhost (on plain http: Chrome flag `unsafely-treat-insecure-origin-as-secure`, see the note in Collection).
 - Upload `sw.js` next to `web.py` and `panel.html`.

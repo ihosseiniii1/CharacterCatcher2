@@ -30,7 +30,7 @@ DEFAULTS = {
     "multi_count": "1",     # groups worked in at the same time (main group included)
     "multi_groups": "",     # links of the extra ones, one per line
     "rotate_themed": "1",    # 1 = every new rotation group gets a random anime + character title and that character's picture
-    "pace": "1",             # the brain's speed profile: 0 = عادی, 1 = تند, 2 = حداکثر (see brain.py)
+    "pace": "2",             # the brain's speed profile: 0 = عادی, 1 = تند, 2 = حداکثر (see brain.py)
 }
 
 # Columns added after the first release; added to older databases on start.
@@ -49,6 +49,10 @@ MIGRATIONS = (
     ("history", "msg_key", "TEXT"),                       # '<group>:<message id>' of the game's success message
     ("accounts", "limit_until", "REAL DEFAULT 0"),        # wall-clock time until which the game limits this account
     ("accounts", "username", "TEXT DEFAULT ''"),         # current @username, refreshed every minute
+    ("history", "moved", "INTEGER DEFAULT 0"),            # 1 = handed to another panel account (GIFTED)
+    ("history", "origin_id", "INTEGER"),                  # the account that caught it, once it has moved
+    ("history", "to_name", "TEXT DEFAULT ''"),            # the new owner
+    ("history", "to_tg", "INTEGER DEFAULT 0"),
     ("accounts", "grp_peer", "TEXT DEFAULT ''"),          # '<group id>:<access hash>' so a restart needs no dialog scan
 )
 

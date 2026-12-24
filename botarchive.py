@@ -1,15 +1,18 @@
 """A second archive, written by the panel's own bot with tables (bots need no Premium for that).
 
-The archive group of the panel stays the source: the owner keeps saving every catch there, so nothing
-is lost while (or after) the copying. The bot posts it all into a new group "ARCHIVE", oldest first,
+With "move" on (bot_archive_move), once every character is verified in the new group, the panel's archive
+setting is replaced by the new group's link, the old group is deleted, and from then on the bot writes and
+edits the archive itself. Until that moment the old group stays the source, so nothing is lost. The bot posts it all into a new group "ARCHIVE", oldest first,
 then keeps following: new catches are posted, and a change in the source (gifted / SOLD) is edited
 into the bot's copy. What was copied is remembered, so a restart goes on where it stopped.
 
 Members of the new group: the owner, the panel bot and MEMBER. Nobody else is added."""
 import asyncio
+import collections
 import hashlib
 import io
 import json
+import os
 import time
 
 from telethon import errors, types, utils
@@ -17,11 +20,14 @@ from telethon.tl import functions
 
 import archive
 import card
+import host
 import parsing
 
 TITLE = "ARCHIVE"
 MEMBER = 338266658
-PAUSE = 3.5             # a group takes about 20 messages per minute
+PAUSE = 1.0             # Telegram answers with a FloodWait when this is too fast; it is waited out
+AHEAD = 6               # pictures carried to the bot ahead of their turn
+BACKUP = os.path.join(host.DATA_DIR, "old_archive_backup.jsonl")
 POLL = 20               # new catches are looked for this often
 FULL_EVERY = 900        # the whole source is compared this often (edits made meanwhile)
 TRIES = 5               # a message that fails this often is passed over until the next full comparison
@@ -44,6 +50,27 @@ def saved_group(engine):
         return None
     cid, access = raw.split(":")
     return types.InputPeerChannel(int(cid), int(access))
+
+
+def owns(engine, target):
+    """Is this archive the group the panel bot writes to?"""
+    group = saved_group(engine)
+    return bool(group and engine.bot and getattr(target, "channel_id", None) == group.channel_id)
+
+
+async def bot_peer(engine):
+    group = saved_group(engine)
+    # A bot may address a channel it is in with an empty access hash to learn the real one.
+    found = await engine.bot(functions.channels.GetChannelsRequest([types.InputChannel(group.channel_id, 0)]))
+    return types.InputPeerChannel(group.channel_id, found.chats[0].access_hash)
+
+
+async def post_new(engine, owner, target, info, media, catcher_id):
+    """A new catch, written straight into the bot's archive."""
+    peer = await bot_peer(engine)
+    moved = await carry_media(engine, owner, peer, media)
+    await engine.bot(functions.messages.SendMessageRequest(
+        peer=peer, message="", rich_message=card.build_rich(info, moved, catcher_id)))
 
 
 async def invite(owner, group, user):
@@ -100,9 +127,7 @@ async def ensure_group(engine, owner):
             raise ValueError("The panel bot could not be added to the new archive group")
         await add_member(engine, owner, group)
         engine.db.set("bot_archive_ready", "1")
-    # A bot may address a channel it is in with an empty access hash to learn the real one.
-    found = await engine.bot(functions.channels.GetChannelsRequest([types.InputChannel(group.channel_id, 0)]))
-    return group, types.InputPeerChannel(group.channel_id, found.chats[0].access_hash)
+    return group, await bot_peer(engine)
 
 
 # ---------- one message ----------
@@ -116,9 +141,8 @@ def record_of(message):
     return info, who, sig
 
 
-async def carry_media(engine, owner, peer, message):
+async def carry_media(engine, owner, peer, media):
     """The picture, moved over to the bot (it cannot use the owner's file). -> Photo / Document / None."""
-    media = card.media_of(message)
     if media is None:
         return None
     data = await owner.download_media(media, file=bytes)
@@ -138,10 +162,10 @@ def rich_of(info, who, media):
     return card.build_rich(info, media, who["catcher"], who["gifted"])
 
 
-async def post(engine, owner, peer, src, message, info, who):
+async def post(engine, owner, peer, src, message, info, who, ready=None):
     """Send one card as the bot. -> id of the new message. The random id is derived from the source
     message, so a repeat after a crash is refused by Telegram and not posted twice."""
-    media = await carry_media(engine, owner, peer, message)
+    media = await (ready or carry_media(engine, owner, peer, card.media_of(message)))
     seed = hashlib.sha1(f"{src}:{peer.channel_id}:{message.id}".encode()).digest()
     random_id = int.from_bytes(seed[:8], "big", signed=True)
     try:
@@ -154,7 +178,7 @@ async def post(engine, owner, peer, src, message, info, who):
 
 
 async def change(engine, owner, peer, dst_id, message, info, who):
-    media = await carry_media(engine, owner, peer, message)
+    media = await carry_media(engine, owner, peer, card.media_of(message))
     try:
         await engine.bot(functions.messages.EditMessageRequest(
             peer=peer, id=dst_id, rich_message=rich_of(info, who, media)))
@@ -162,7 +186,7 @@ async def change(engine, owner, peer, dst_id, message, info, who):
         pass
 
 
-async def copy_one(engine, owner, peer, src, message, done):
+async def copy_one(engine, owner, peer, src, message, done, ready=None):
     """Post or update one source message. -> True when the source is in step afterwards."""
     found = record_of(message)
     if found is None:
@@ -175,7 +199,8 @@ async def copy_one(engine, owner, peer, src, message, done):
     while True:
         try:
             if old is None:
-                dst_id = await post(engine, owner, peer, src, message, info, who)
+                dst_id = await post(engine, owner, peer, src, message, info, who, ready)
+                ready = None
                 stats["sent"] = stats.get("sent", 0) + 1
             else:
                 dst_id = old[0]
@@ -217,12 +242,16 @@ async def sync(engine, full):
                 await copy_one(engine, owner, peer, src, message, done)
     stats["state"] = "Copying"
     start = 0 if full else max(done, default=0)
-    async for message in owner.iter_messages(source, reverse=True, min_id=start, wait_time=1):
-        if not on(engine):
-            return
+    gate = asyncio.Semaphore(3)
+
+    async def fetch(message):
+        async with gate:
+            return await carry_media(engine, owner, peer, card.media_of(message))
+
+    async def step(message, ready):
+        """-> False when the pass has to stop here."""
         try:
-            if not await copy_one(engine, owner, peer, src, message, done):
-                return
+            return await copy_one(engine, owner, peer, src, message, done, ready)
         except asyncio.CancelledError:
             raise
         except Exception as e:
@@ -231,9 +260,100 @@ async def sync(engine, full):
             fails = engine.copy_fails[message.id] = engine.copy_fails.get(message.id, 0) + 1
             engine.log(f"🗂 Message {message.id} not copied ({type(e).__name__}: {e}); try {fails}")
             if fails < TRIES:
-                return      # the order is kept: the same message is tried again first
+                return False    # the order is kept: the same message is tried again first
             stats["failed"] = stats.get("failed", 0) + 1
-    stats["state"] = "Active"
+            return True
+
+    queue = collections.deque()     # (message, picture being carried ahead or None): oldest first
+    try:
+        async for message in owner.iter_messages(source, reverse=True, min_id=start, wait_time=0):
+            if not on(engine):
+                return
+            new = message.id not in done and record_of(message) is not None
+            queue.append((message, asyncio.ensure_future(fetch(message)) if new else None))
+            if len(queue) >= AHEAD and not await step(*queue.popleft()):
+                return
+        while queue:
+            if not on(engine) or not await step(*queue.popleft()):
+                return
+        stats["state"] = "Active"
+    finally:
+        left = [task for _, task in queue if task]
+        for task in left:
+            task.cancel()
+        await asyncio.gather(*left, return_exceptions=True)
+
+
+# ---------- the move: the new group becomes THE archive ----------
+async def contents(client, source):
+    """-> (Counter of characters, their records for the backup)."""
+    found, records = collections.Counter(), []
+    async for message in client.iter_messages(source, wait_time=0):
+        if record_of(message) is None:
+            continue
+        info = card.info_of(message)
+        found[(info["char_id"] or info["name"], info["catcher"], card.media_of(message) is not None)] += 1
+        records.append({"id": message.id, "text": card.text_of(message), "mentions": card.mentions_of(message)})
+    return found, records
+
+
+def point_to(engine, old, new, link):
+    """The archive setting and the "already sent" memory move to the new group."""
+    engine.db.run("UPDATE OR IGNORE archive SET dst=? WHERE dst=?", (new, old))
+    for key, value in engine.db.settings().items():
+        if key.startswith("archive_cursor:") and key.endswith(f":{old}"):
+            engine.db.set(f"{key.rsplit(':', 1)[0]}:{new}", value)
+    engine.db.set("archive_group", link)
+    engine.db.set("bot_archive_on", "0")
+    engine.db.set("bot_archive_move", "")
+
+
+async def move(engine):
+    """Verify the copy, replace the archive link, delete the old group. -> True when done."""
+    jobs = (engine.gift_task, getattr(engine, "market_task", None))
+    if any(t and not t.done() for t in jobs):
+        return False
+    stats = engine.botarchive_stats
+    async with engine.mirror_lock:
+        _, owner = engine.owner()
+        source = await archive.resolve_target(owner, engine.db.settings()["archive_group"].strip())
+        group = saved_group(engine)
+        old, new = utils.get_peer_id(source), utils.get_peer_id(group)
+        if old == new:
+            engine.db.set("bot_archive_move", "")
+            return True
+        task = engine.archive_task      # no new catch may land in the old group from here on
+        if task:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        try:
+            stats["state"] = "Checking the copy"
+            await sync(engine, False)
+            have, records = await contents(owner, source)
+            copied, _ = await contents(owner, group)
+            missing = sum((have - copied).values())
+            if missing:
+                stats["state"] = f"Not moved: {missing} character(s) missing in the new group"
+                engine.log(f"🗂 {missing} character(s) are not in the new archive yet; the old one is kept")
+                return False
+            os.makedirs(os.path.dirname(BACKUP), exist_ok=True)
+            with open(BACKUP, "a", encoding="utf-8") as f:
+                f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in records)
+            link = (await owner(functions.messages.ExportChatInviteRequest(group))).link
+            point_to(engine, old, new, link)
+            stats["state"] = "Moved"
+            engine.log(f"🗂 {sum(have.values())} characters verified; the archive is now {link}")
+            try:
+                await owner(functions.channels.DeleteChannelRequest(utils.get_input_channel(source)))
+                engine.log("🗂 The old archive group is deleted")
+            except Exception as e:
+                engine.log(f"🗂 The old archive group could not be deleted ({type(e).__name__}); "
+                           "delete it by hand (only its creator can)")
+            return True
+        finally:
+            if task:
+                await engine.restart_archive()
+            engine.mirror_now.set()
 
 
 async def loop(engine):
@@ -250,8 +370,13 @@ async def loop(engine):
         full = time.monotonic() - last_full > FULL_EVERY or not last_full
         try:
             await sync(engine, full)
-            if full and engine.botarchive_stats.get("state") == "Active":
+            if engine.botarchive_stats.get("state") != "Active":
+                continue
+            if full:
                 last_full = time.monotonic()
+            if engine.db.settings().get("bot_archive_move") == "1" and not await move(engine):
+                last_full = 0.0             # compare everything again, later
+                await asyncio.sleep(60)
         except asyncio.CancelledError:
             raise
         except errors.FloodWaitError as e:

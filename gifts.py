@@ -1,26 +1,27 @@
 """Gifting caught characters with /cgift.
 
-A temporary group is made (giftroom.py), every account joins it, and there, one deal at a time, an account
+A temporary group is made (giftroom.py), the accounts that hold a wanted character join it, and there,
+several accounts at a time (each with one open deal), an account
 replies to the recipient's message with `/cgift <ID> <ID> <ID>`. Confirm is pressed again and again until
-the "gift info" receipt is seen; only then does the next command go out. The game group only holds the
-target message that names the recipient.
+the "gift info" receipt is seen; only then does that account send its next command. The target message link
+only names the recipient and may be in any chat.
 
-Who holds what comes from the `history` table (every catch the panel recorded). `sync_archive` also
-fills in catches that only exist in the archive group (its captions name the catcher).
+Who holds what comes from the `history` table, which mirror.py keeps in step with the archive group.
 
-.env (optional): GIFT_BATCH (characters per /cgift, 1-5, default 3)."""
+.env (optional): GIFT_BATCH (characters per /cgift, 1-5, default 3), GIFT_PARALLEL (3-20, default 5)."""
 import asyncio
 import os
 import re
 import time
-from collections import Counter, deque
+from collections import deque
 
 from telethon import errors, types, utils
 
 import brain
 import archive
 import card
-import restyle
+import status
+import mirror
 import giftroom
 import follow
 import parsing
@@ -36,18 +37,19 @@ def _env(name, default, low, high):
 
 
 BATCH = _env("GIFT_BATCH", 3, 1, 5)             # characters in one /cgift command
+PARALLEL = _env("GIFT_PARALLEL", 5, 3, 20)      # accounts gifting at the same moment
 REPLY_WAIT = 20         # upper limit (seconds) for the deal overview after /cgift; it is used the moment it arrives
-REFUSE_GRACE = 3        # a reply that is not an overview may still be edited into one this soon
+REFUSE_GRACE = 2        # a reply that is not an overview may still be edited into one this soon
 CLICK_WAIT = 6          # upper limit for a Cancel press to be acknowledged
-CLICK_EVERY = 3         # Confirm is pressed again after this long without a receipt ...
+CLICK_EVERY = 1.5         # Confirm is pressed again after this long without a receipt ...
 CLICK_EVERY_MAX = 10    # ... slowing down to this, so Telegram does not flood-limit the account
 GONE_CHECKS = 5         # checks without a Confirm button and without a receipt before the result is unknown
 RECEIPT_GRACE = 1.0     # more than one receipt may follow the first one: this long is waited for them
-PAUSE = (2.0, 3.5)      # random pause between two commands of one account (the previous one is already confirmed)
+PAUSE = (0.6, 1.2)      # random pause between two commands of one account (the previous one is already confirmed)
 MAX_STREAK = 2          # this many failures in a row move on to the next account
 MAX_FLOOD = 120         # a longer FloodWait skips the rest of that account
 SYNC_TTL = 900          # the archive is not read again for a run that starts this soon after the last sync
-_last_sync = None
+DELETE_AFTER = 10       # the gift group is deleted this long after the last gift
 
 
 class GiftRefused(Exception):
@@ -76,15 +78,53 @@ _U_LINK = re.compile(r"(?:t\.me|telegram\.me)/([A-Za-z]\w{3,31})/(?:\d+/)?(\d+)"
 
 
 def parse_message_link(raw):
-    """https://t.me/c/5662588195/84648 -> (-1005662588195, 84648). A public link gives (None, id)."""
+    """https://t.me/c/5662588195/84648 -> (-1005662588195, 84648). A public link gives (username, id)."""
     raw = (raw or "").strip()
     m = _C_LINK.search(raw)
     if m:
         return int("-100" + m.group(1)), int(m.group(2))
     m = _U_LINK.search(raw)
     if m and m.group(1) != "c":
-        return None, int(m.group(2))
+        return m.group(1), int(m.group(2))
     raise ValueError("Invalid target message link; use something like https://t.me/c/5662588195/84648")
+
+
+async def resolve_recipient(engine, link):
+    """Who receives: the sender of the linked message, in whatever chat it is. No game group is needed.
+    The answer is saved, so the link keeps working after that chat is gone. -> (user id, name)."""
+    link = (link or "").strip()
+    saved = engine.db.settings().get("gift_recipient", "").split("|", 2)
+    if len(saved) == 3 and saved[0] == link:
+        return int(saved[1]), saved[2]
+    chat, msg_id = parse_message_link(link)
+    owner, _ = engine.owner()
+    order = [owner["id"]] + [a for a in engine.clients if a != owner["id"]]
+    for aid in order:
+        client = engine.clients.get(aid)
+        if client is None:
+            continue
+        try:
+            try:
+                peer = await client.get_input_entity(chat)
+            except ValueError:
+                peer = None
+                async for d in client.iter_dialogs():
+                    if d.id == chat:
+                        peer = d.input_entity
+                        break
+                if peer is None:
+                    continue
+            msg = await client.get_messages(peer, ids=msg_id)
+            if not msg or not msg.sender_id or msg.sender_id < 0:
+                continue
+            sender = await msg.get_sender()
+            name = (utils.get_display_name(sender) if sender else "") or "?"
+            engine.db.set("gift_recipient", f"{link}|{msg.sender_id}|{name}")
+            return msg.sender_id, name
+        except (ValueError, errors.RPCError):
+            continue
+    raise ValueError("No online panel account can read the target message; check the link and that "
+                     "one account is a member of that chat")
 
 
 def level_of(rarity):
@@ -125,42 +165,6 @@ def inventory(db):
         elif level_of(r["rarity"]):
             row[level_of(r["rarity"])] += r["n"]
     return out
-
-
-async def sync_archive(engine):
-    """Add catches that exist in the archive group but not in the history (e.g. from before the panel
-    recorded them). The caption's profile link says who caught it; counts are compared per account and
-    character ID, so nothing is added twice. Returns how many rows were added."""
-    global _last_sync
-    raw = engine.db.settings()["archive_group"].strip()
-    if not raw:
-        return 0
-    _, client = engine.owner()
-    target = await archive.resolve_target(client, raw)
-    accounts = {a["tg_id"]: a for a in engine.db.rows("SELECT id,tg_id,name FROM accounts")}
-    found = {}
-    async for msg in client.iter_messages(target, wait_time=0):    # no search: it may skip tables
-        text = card.text_of(msg)
-        if "caught by" not in parsing.normalize(text):
-            continue
-        uid = card.mentions_of(msg)["catcher"]
-        details = parsing.parse_details(text)
-        acc = accounts.get(uid)
-        if acc and details["char_id"]:
-            found.setdefault((acc["id"], details["char_id"]), []).append((msg.date.timestamp(), details))
-    have = Counter((r["account_id"], r["char_id"]) for r in engine.db.rows("SELECT account_id,char_id FROM history"))
-    name_of = {a["id"]: a["name"] for a in accounts.values()}
-    added = 0
-    for (aid, char_id), items in found.items():
-        missing = len(items) - have[(aid, char_id)]
-        for at, d in sorted(items, key=lambda x: x[0])[:max(0, missing)]:
-            engine.db.run("INSERT INTO history(at,account_id,account,name,char_id,rarity,anime,gifted,base) "
-                          "VALUES(?,?,?,?,?,?,?,?,?)",
-                          (at, aid, name_of[aid], d["name"], d["char_id"], d["rarity"], d["anime"], 0,
-                           parsing.base_name(d["name"])))
-            added += 1
-    _last_sync = time.monotonic()
-    return added
 
 
 def find_button(message, word):
@@ -230,45 +234,68 @@ async def wait_overview(queue, mine, timeout):
     raise asyncio.TimeoutError
 
 
-async def note_gift(engine, ctx, acc, item):
-    """Edit the archive message of this catch so it names the new owner and is tagged SOLD."""
-    if not ctx or not ctx.get("archive"):
+async def note_gift(engine, ctx, acc, item, state):
+    """Edit the archive message of this character: SOLD, or GIFTED with the new panel owner."""
+    if not ctx.get("archive"):
         return
     client, target = ctx["client"], ctx["archive"]
     async for msg in card.find(client, target, item["char_id"]):
         info = card.info_of(msg)
-        if info["gifted"] is not None or card.mentions_of(msg)["catcher"] != acc["tg_id"]:
-            continue    # already handed on once, or someone else's catch
-        catcher, _ = await restyle.people(client, msg, engine.db)
-        info["gifted"] = ctx["name"]
-        await card.rewrite(client, target, msg, info, catcher, ctx.get("user"))
-        engine.copy_dirty.add(msg.id)       # the bot archive shows the change too
-        engine.copy_now.set()
+        if status.holder_tg(msg, info) != acc["tg_id"]:
+            continue    # already sold, or another account's copy
+        info["status"] = state
+        if state == "SOLD" and item.get("lost"):
+            tg = card.mentions_of(msg)["gifted"]       # it left the harem: no new owner to name
+        else:
+            info["gifted"], tg = ctx["name"], ctx["tg"]
+        await status.safe_write(engine, client, target, msg, info, tg)
         return
-    engine.log(f"🎁 Archive message {item['name'] or '?'} (ID {item['char_id']}) not found; not edited")
+    engine.log(f"📝 Archive message {item['name'] or '?'} (ID {item['char_id']}) not found; not edited")
 
 
 async def edit_worker(engine, ctx):
-    """Names the new owner in the archive messages, one edit after the other, while gifting goes on."""
+    """Edits the archive while gifting goes on. Several of these share one queue."""
     queue = ctx["edits"]
     while True:
-        acc, item = await queue.get()
+        acc, item, state = await queue.get()
         try:
-            for attempt in (1, 2):
-                try:
-                    await note_gift(engine, ctx, acc, item)
-                    break
-                except errors.FloodWaitError as e:
-                    if attempt == 2 or e.seconds > 120:
-                        engine.log(f"🎁 Archive edit skipped (FloodWait {e.seconds}s)")
-                        break
-                    await asyncio.sleep(e.seconds + 1)
+            await note_gift(engine, ctx, acc, item, state)
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            engine.log(f"🎁 Archive edit failed ({type(e).__name__}: {e})")
+            engine.log(f"📝 Archive edit failed ({type(e).__name__}: {e})")
         finally:
             queue.task_done()
+
+
+def start_editors(engine, ctx):
+    return [asyncio.create_task(edit_worker(engine, ctx)) for _ in range(status.PARALLEL)]
+
+
+async def stop_editors(workers, ctx, wait=120):
+    if workers:
+        try:
+            await asyncio.wait_for(ctx["edits"].join(), wait)
+        except asyncio.TimeoutError:
+            pass        # the next archive comparison edits what is left
+        for w in workers:
+            w.cancel()
+        await asyncio.gather(*workers, return_exceptions=True)
+
+
+def record_done(engine, ctx, acc, item):
+    """A receipt arrived: the history and then the archive name the new owner."""
+    dest = ctx.get("dest")
+    if item["id"] != -1:
+        status.transfer(engine.db, item["id"], dest, ctx["name"], ctx["tg"])
+    ctx["edits"].put_nowait((acc, item, "GIFTED" if dest else "SOLD"))
+
+
+def record_missing(engine, ctx, acc, item):
+    """'Not found in your harem': SOLD."""
+    if item["id"] != -1:
+        engine.db.run("UPDATE history SET gifted=2 WHERE id=?", (item["id"],))
+    ctx["edits"].put_nowait((acc, dict(item, lost=True), "SOLD"))
 
 
 def has_button(message, word):
@@ -276,23 +303,17 @@ def has_button(message, word):
                for row in (getattr(message, "buttons", None) or []) for b in row)
 
 
-async def market_ctx(engine, dst):
-    """An archive-edit context for the black market: after every hand-over the archive caption names the
-    new owner and is tagged SOLD (the same background worker as the group gift run uses).
-    An archive that is not set or unreachable never blocks the transfer itself."""
-    ctx = {"client": None, "archive": None, "name": dst["name"], "user": None, "edits": asyncio.Queue()}
+async def edit_ctx(engine, tg, name):
+    """What the archive editors need. An archive that is not set or unreachable never blocks a transfer."""
     _, boss = engine.owner()
-    ctx["client"] = boss
-    try:
-        ctx["user"] = await boss.get_input_entity(dst["tg_id"])
-    except Exception:
-        pass        # the new owner is then named without a profile link
+    dest = next(iter(engine.db.rows("SELECT * FROM accounts WHERE tg_id=?", (tg,))), None)
+    ctx = {"client": boss, "archive": None, "name": name, "tg": tg, "dest": dest, "edits": asyncio.Queue()}
     raw = engine.db.settings()["archive_group"].strip()
     if raw:
         try:
             ctx["archive"] = await archive.resolve_target(boss, raw)
         except Exception as e:
-            engine.log(f"🕶 Archive group unavailable; SOLD is not written ({type(e).__name__}: {e})")
+            engine.log(f"📝 Archive group unavailable; messages will not be edited ({type(e).__name__}: {e})")
     return ctx
 
 
@@ -443,7 +464,9 @@ async def gift_one(engine, aid, peer, reply_to, batch, levels):
         if cancelled or tries % 5 == 1:
             engine.log(f"🎁 {name}: the bot says busy with a trade deal; "
                        f"{cancelled} open deal(s) cancelled, trying again")
-        await asyncio.sleep(3 if cancelled else min(5 * tries, 30))
+        if tries > 40:
+            raise GiftRefused("still busy with another deal after many tries")
+        await asyncio.sleep(1 if cancelled else min(tries, 8))
 
 
 async def give_once(engine, aid, peer, reply_to, batch, levels):
@@ -491,8 +514,6 @@ async def give_once(engine, aid, peer, reply_to, batch, levels):
         if reader is not None:
             reader.cancel()
             await asyncio.gather(reader, return_exceptions=True)
-    marks = ",".join("?" * len(batch))
-    engine.db.run(f"UPDATE history SET gifted=1 WHERE id IN ({marks})", [i["id"] for i in batch])
 
 
 async def send_batch(engine, acc, batch, peer, reply_to, levels, ctx, todo):
@@ -512,14 +533,14 @@ async def send_batch(engine, acc, batch, peer, reply_to, levels, ctx, todo):
             await asyncio.sleep(e.seconds + 1)
             continue
         except GiftMissing as e:
-            gone = e.ids(batch)
+            gone = e.ids(batch) or (batch if len(batch) == 1 else [])
             if not gone:
                 return await one_by_one(engine, acc, batch, peer, reply_to, levels, ctx, todo, str(e))
             # Definitive: the account no longer owns them. Never tried again, and no failure streak.
-            marks = ",".join("?" * len(gone))
-            engine.db.run(f"UPDATE history SET gifted=2 WHERE id IN ({marks})", [i["id"] for i in gone])
+            for item in gone:
+                record_missing(engine, ctx, acc, item)
             stats["missing"] = stats.get("missing", 0) + len(gone)
-            engine.log(f"🎁 {name}: {label_of(gone)} no longer in this account's harem; skipped")
+            engine.log(f"🎁 {name}: {label_of(gone)} not in this account's harem; marked SOLD")
             todo.extendleft(reversed([i for i in batch if i not in gone]))
             return "retry"
         except GiftRefused as e:
@@ -539,7 +560,7 @@ async def send_batch(engine, acc, batch, peer, reply_to, levels, ctx, todo):
         except asyncio.TimeoutError:
             engine.log(f"🎁 {name}: {label} ← no reply from the bot")
             if attempt == 1:
-                await asyncio.sleep(30)     # nothing was confirmed, so the same gift may be asked once more
+                await asyncio.sleep(5)      # nothing was confirmed, so the same gift may be asked once more
                 continue
             stats["failed"] = stats.get("failed", 0) + len(batch)
             return "stop"
@@ -553,9 +574,9 @@ async def send_batch(engine, acc, batch, peer, reply_to, levels, ctx, todo):
         else:
             stats["done"] = stats.get("done", 0) + len(batch)
             engine.log(f"🎁 {name} → {label} gifted")
-            if ctx and ctx.get("edits") is not None:
-                for item in batch:
-                    ctx["edits"].put_nowait((acc, item))      # edited in the background, never slows gifting
+            stats["last_gift"] = time.monotonic()
+            for item in batch:
+                record_done(engine, ctx, acc, item)      # the archive is edited in the background
             return "ok"
         stats["failed"] = stats.get("failed", 0) + len(batch)
         return "fail"
@@ -579,10 +600,10 @@ async def one_by_one(engine, acc, batch, peer, reply_to, levels, ctx, todo, why)
     return "ok" if good else "fail"
 
 
-async def gift_account(engine, acc, items, peer, reply_to, levels, ctx=None):
+async def gift_account(engine, acc, items, peer, reply_to, levels, ctx):
     """All pending characters of one account: BATCH per command, the next one only after the receipt."""
     aid, name = acc["id"], acc["name"]
-    size = max(1, (ctx or {}).get("batch", BATCH))
+    size = max(1, ctx.get("batch", BATCH))
     todo, streak = deque(items), 0
     while todo:
         if streak >= MAX_STREAK:
@@ -602,48 +623,26 @@ async def gift_account(engine, acc, items, peer, reply_to, levels, ctx=None):
 
 
 async def run(engine, levels):
-    """The whole job: archive sync, then account after account."""
+    """The whole job: archive sync, a temporary group with only the holding accounts, several accounts
+    gifting side by side, and the group deleted DELETE_AFTER seconds after the last gift."""
     stats = engine.gift_stats
-    room = None
+    room, workers, ctx = None, [], None
     try:
-        owner, boss = engine.owner()
-        chat, reply_to = parse_message_link(engine.db.settings()["gift_link"])
-        group = await engine.target_group(owner["id"])
-        if chat is not None and chat != utils.get_peer_id(group):
-            raise ValueError("The target message must be inside the game group")
-        target = await boss.get_messages(group, ids=reply_to)
-        if not target:
-            raise ValueError("Target message not found; check the link")
-        recipient = target.sender_id
+        owner, _ = engine.owner()
+        recipient, name = await resolve_recipient(engine, engine.db.settings()["gift_link"])
 
-        if _last_sync is None or time.monotonic() - _last_sync > SYNC_TTL:    # a recent sync is not repeated
+        if time.monotonic() - getattr(engine, "mirror_at", -SYNC_TTL) >= SYNC_TTL:
             stats["state"] = "Archive sync"
             try:
-                added = await sync_archive(engine)
-                if added:
-                    engine.log(f"🎁 {added} characters added from the archive")
+                await mirror.run(engine, force=True)
             except asyncio.CancelledError:
                 raise
             except Exception as e:
                 engine.log(f"🎁 Archive sync failed ({type(e).__name__}: {e}); continuing with the current list")
 
-        ctx = {"client": boss, "archive": None, "name": "?", "user": None, "edits": asyncio.Queue(),
-               "batch": brain.batch(engine, BATCH)}      # the brain widens the batch when Telegram is calm
-        try:
-            ctx["name"] = utils.get_display_name(await boss.get_entity(recipient)) or "?"
-            ctx["user"] = await boss.get_input_entity(recipient)
-        except Exception:
-            pass        # the new owner is then named without a profile link
-        raw_archive = engine.db.settings()["archive_group"].strip()
-        if raw_archive:
-            try:
-                ctx["archive"] = await archive.resolve_target(boss, raw_archive)
-            except Exception as e:
-                engine.log(f"🎁 Archive group unavailable; messages will not be edited ({type(e).__name__})")
-
         plan = []
         for acc in engine.db.rows("SELECT * FROM accounts WHERE enabled=1 ORDER BY is_owner, id"):
-            if acc["tg_id"] == recipient or acc["id"] not in engine.clients or engine.cleaning(acc["id"]):
+            if acc["tg_id"] == recipient or engine.cleaning(acc["id"]):
                 continue
             items = pending_items(engine.db, acc["id"], levels)
             if items:
@@ -654,36 +653,44 @@ async def run(engine, levels):
             stats.update(state="Finished")
             engine.log("🎁 Nothing to gift for these levels")
             return
-        room = await giftroom.open_room(engine, stats, recipient, owner)
+        ctx = await edit_ctx(engine, recipient, name)
+        ctx["batch"] = brain.batch(engine, BATCH)       # the brain widens the batch when Telegram is calm
+        stats["batch"] = ctx["batch"]
+        # only the accounts that hold one of these characters join the group
+        room = await giftroom.open_room(engine, stats, recipient, owner, [a["id"] for a, _ in plan])
         stats["state"] = "Sending"
-        engine.log(f"🎁 Gift run started for {", ".join(sorted(levels))}: {stats['total']} characters from "
-                   f"{len(plan)} accounts, one deal at a time, {BATCH} per /cgift")
-        worker = asyncio.create_task(edit_worker(engine, ctx)) if ctx["archive"] else None
-        if worker is None:
-            ctx["edits"] = None
+        engine.log(f"🎁 Gift run started for {', '.join(sorted(levels))}: {stats['total']} characters from "
+                   f"{len(plan)} accounts, {PARALLEL} accounts at a time")
+        workers = start_editors(engine, ctx)
+        gate = asyncio.Semaphore(PARALLEL)
 
-        try:
-            for acc, items in plan:
-                peer = room.peers.get(acc["id"])
-                if peer is None:
-                    engine.log(f"🎁 {acc['name']}: could not join the gift group; skipped")
-                    stats["failed"] = stats.get("failed", 0) + len(items)
-                    continue
+        async def lane(acc, items):
+            peer = room.peers.get(acc["id"])
+            if peer is None:
+                engine.log(f"🎁 {acc['name']}: could not join the gift group; skipped")
+                stats["failed"] = stats.get("failed", 0) + len(items)
+                return
+            async with gate:
                 stats["account"] = acc["name"]
                 try:
                     await gift_account(engine, acc, items, peer, room.anchor, levels, ctx)
                 except Exception as e:
                     engine.log(f"🎁 {acc['name']}: {type(e).__name__}: {e}")
-            if worker is not None:
-                stats["state"] = "Finishing archive edits"
-                await ctx["edits"].join()
-        finally:
-            if worker is not None:
-                worker.cancel()
-                await asyncio.gather(worker, return_exceptions=True)
+
+        await asyncio.gather(*(lane(acc, items) for acc, items in plan))
+        if not stats.get("unsure"):
+            since = time.monotonic() - stats.get("last_gift", 0)
+            await asyncio.sleep(max(0, DELETE_AFTER - since))
+            await room.delete(engine)
+        else:
+            engine.log("🎁 The gift group is kept: check the deals without a receipt by hand")
+        room = None
+        stats["state"] = "Finishing archive edits"
+        await stop_editors(workers, ctx)
+        workers = []
         stats.update(state="Finished", current="", account="")
-        engine.log(f"🎁 Gift run ended for {", ".join(sorted(levels))}: {stats.get('done', 0)} succeeded, {stats.get('failed', 0)} failed, "
-                   f"{stats.get('missing', 0)} no longer available")
+        engine.log(f"🎁 Gift run ended for {', '.join(sorted(levels))}: {stats.get('done', 0)} succeeded, "
+                   f"{stats.get('failed', 0)} failed, {stats.get('missing', 0)} marked SOLD (not in harem)")
     except asyncio.CancelledError:
         stats.update(state="Cancelled", current="")
         engine.log("🎁 Gifting cancelled")
@@ -692,8 +699,8 @@ async def run(engine, levels):
         stats.update(state=f"Error: {e}", current="")
         engine.log(f"🎁 Gifting failed: {type(e).__name__}: {e}")
     finally:
-        if room is not None:
-            if stats.get("unsure"):
-                engine.log("🎁 The gift group is kept: check the deals without a receipt by hand")
-            else:
-                await room.delete(engine)
+        for w in workers:
+            w.cancel()
+        await asyncio.gather(*workers, return_exceptions=True)
+        if room is not None and not stats.get("unsure"):
+            await room.delete(engine)

@@ -19,7 +19,6 @@ import cleanup
 import follow
 import botarchive
 import gifts
-import restyle
 import joins
 import mirror
 import parsing
@@ -163,12 +162,11 @@ class Engine:
         self.spawn_media = collections.OrderedDict()    # spawn message id -> id of its picture / video
         self.gift_task = None        # /cgift job: gives characters away, one account at a time
         self.gift_stats = {}
-        self.restyle_task = None
+        self.market_task = None
         self.bot = None                     # the panel's control bot (set by app.py)
         self.botarchive_stats = {}
         self.copy_now = asyncio.Event()     # set = the bot archive looks at once (see botarchive.py)
         self.copy_dirty, self.copy_fails = set(), {}
-        self.restyle_stats = {}
         self.mirror_lock = asyncio.Lock()   # one archive comparison at a time (see mirror.py)
         self.mirror_now = asyncio.Event()   # set = compare with the archive without waiting
         self.side_tasks = []         # archive comparison and account info: run also while stopped
@@ -1108,8 +1106,6 @@ class Engine:
         """Give the characters of one or more rarity levels away, one account and one character at a time."""
         if self.gift_task and not self.gift_task.done():
             raise ValueError("Gifting is already running")
-        if self.restyle_task and not self.restyle_task.done():
-            raise ValueError("The archive restyle is running; stop it or wait for it to finish")
         if getattr(self, "market_task", None) and not self.market_task.done():
             raise ValueError("A black market transfer is running")
         if isinstance(levels, str):
@@ -1121,21 +1117,15 @@ class Engine:
         self.gift_stats.clear()
         self.gift_stats.update(state="Preparing", level=", ".join(sorted(levels)), done=0, failed=0, total=0)
         self.gift_task = asyncio.create_task(gifts.run(self, levels))
+        self.gift_task.add_done_callback(lambda _: self.mirror_now.set())     # check the statuses at once
 
-    async def start_restyle(self, only_one):
-        """Edit the old archive messages into the new style."""
-        for task in (self.restyle_task, self.gift_task, getattr(self, "market_task", None)):
-            if task and not task.done():
-                raise ValueError("Wait for the running job (gift, transfer or restyle) to finish")
-        self.owner()
-        self.restyle_stats.clear()
-        self.restyle_stats.update(state="Editing", done=0, failed=0)
-        self.restyle_task = asyncio.create_task(restyle.run(self, only_one))
-
-    async def cancel_restyle(self):
-        if self.restyle_task and not self.restyle_task.done():
-            self.restyle_task.cancel()
-            await asyncio.gather(self.restyle_task, return_exceptions=True)
+    async def check_gift_link(self):
+        """Read the recipient right when the link is saved; no group has to exist for this."""
+        try:
+            _, name = await gifts.resolve_recipient(self, self.db.settings()["gift_link"])
+            self.log(f"🎁 Gift target saved: {name}")
+        except Exception as e:
+            self.log(f"🎁 The gift link is saved, but its sender cannot be read yet ({e})")
 
     async def cancel_gifts(self):
         if self.gift_task and not self.gift_task.done():
