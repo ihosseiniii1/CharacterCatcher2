@@ -11,8 +11,8 @@
 <meta name="theme-color" content="#5b54e8">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;700;900&display=swap">
 <style>
-:root{--bg:#eef0fb;--surf:#ffffffc7;--solid:#fff;--surf2:#eceefa;--line:#e2e5f4;--txt:#1d1f3a;--mut:#6b6f92;--acc:#5b54e8;--acc2:#a45cf0;--ok:#0f8f68;--warn:#a56a00;--bad:#d03a5c;--leg:#a97800;--div:#7a4fe0;--mys:#0b8c85;--sup:#cc3d7e;--com:#737893;--sh:0 18px 40px -22px #3a3a8a55,0 2px 8px -4px #3a3a8a22;--b1:#c9c2ff;--b2:#bfe6ff;--card:var(--solid);--sub:var(--surf2);--dir:-1;color-scheme:light}
-:root[data-theme=dark]{--bg:#12132a;--surf:#1d1f3dcc;--solid:#1d1f3d;--surf2:#292c52;--line:#31345c;--txt:#eef0ff;--mut:#a2a6cc;--acc:#8f88ff;--acc2:#c07cff;--ok:#5fe0b0;--warn:#ffcb6b;--bad:#ff7f9b;--leg:#ffd666;--div:#bfa3ff;--mys:#5fded3;--sup:#ff93c0;--com:#a6abc8;--sh:0 20px 45px -24px #000c;--b1:#3b2f8f;--b2:#153f6b;color-scheme:dark}
+:root{--bg:#eef0fb;--surf:#ffffffc7;--solid:#fff;--surf2:#eceefa;--line:#e2e5f4;--txt:#1d1f3a;--mut:#6b6f92;--acc:#5b54e8;--acc2:#a45cf0;--ok:#0f8f68;--warn:#a56a00;--bad:#d03a5c;--leg:#a97800;--div:#7a4fe0;--mys:#0b8c85;--sup:#cc3d7e;--cat:#b35418;--cvs:#2f7fd4;--com:#737893;--sh:0 18px 40px -22px #3a3a8a55,0 2px 8px -4px #3a3a8a22;--b1:#c9c2ff;--b2:#bfe6ff;--card:var(--solid);--sub:var(--surf2);--dir:-1;color-scheme:light}
+:root[data-theme=dark]{--bg:#12132a;--surf:#1d1f3dcc;--solid:#1d1f3d;--surf2:#292c52;--line:#31345c;--txt:#eef0ff;--mut:#a2a6cc;--acc:#8f88ff;--acc2:#c07cff;--ok:#5fe0b0;--warn:#ffcb6b;--bad:#ff7f9b;--leg:#ffd666;--div:#bfa3ff;--mys:#5fded3;--sup:#ff93c0;--cat:#ffb27d;--cvs:#7cc4ff;--com:#a6abc8;--sh:0 20px 45px -24px #000c;--b1:#3b2f8f;--b2:#153f6b;color-scheme:dark}
 *{box-sizing:border-box}
 body{margin:0;min-height:100vh;color:var(--txt);font:14px/1.8 Vazirmatn,Tahoma,system-ui,sans-serif;background:radial-gradient(55% 45% at 90% 0,var(--b1),transparent 70%),radial-gradient(50% 45% at 0 25%,var(--b2),transparent 70%),var(--bg);background-attachment:fixed}
 button,input,select,textarea{font:inherit;color:inherit}button{cursor:pointer;border:0;background:none;padding:0}button:disabled{opacity:.45}
@@ -64,7 +64,7 @@ button.line{width:100%;text-align:start}
 .thumb{width:48px;height:48px;border-radius:50%;overflow:hidden;flex:none}.thumb .pic{aspect-ratio:1;border-radius:0}
 .tier,.badge{--c:var(--com);display:inline-flex;align-items:center;gap:5px;font-size:12px;padding:0 11px;border-radius:99px;color:var(--c);background:color-mix(in srgb,var(--c) 14%,transparent);white-space:nowrap}
 .badge{--c:var(--mut)}.badge.ok{--c:var(--ok)}.badge.warn{--c:var(--warn)}.badge.bad{--c:var(--bad)}.badge.acc{--c:var(--acc)}
-.Legendary{--c:var(--leg)}.Divine{--c:var(--div)}.Mystical{--c:var(--mys)}.Supreme{--c:var(--sup)}
+.Legendary{--c:var(--leg)}.Divine{--c:var(--div)}.Mystical{--c:var(--mys)}.Supreme{--c:var(--sup)}.Cataphract{--c:var(--cat)}.CrossVerse{--c:var(--cvs)}
 .seg{position:relative;display:inline-flex;flex-wrap:wrap;gap:3px;background:var(--surf);padding:5px;border-radius:26px;box-shadow:var(--sh)}
 .card .seg{background:var(--surf2);box-shadow:none}
 .seg button{position:relative;z-index:1;padding:4px 16px;border-radius:99px;color:var(--mut);transition:color .3s}.seg button[aria-pressed=true]{color:var(--acc);font-weight:700}
@@ -310,7 +310,7 @@ select.native{display:none}
 #offl{position:fixed;top:calc(10px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:40;padding:4px 14px;border-radius:99px;background:var(--warn);color:#000;font-size:12px;display:none}
 #offl.on{display:block}
 /* --- icons replacing emoji --- */
-.tic{width:16px;height:16px}.t-legendary{color:var(--leg)}.t-divine{color:var(--div)}.t-mystical{color:var(--mys)}.t-supreme{color:var(--sup)}
+.tic{width:16px;height:16px}.t-legendary{color:var(--leg)}.t-divine{color:var(--div)}.t-mystical{color:var(--mys)}.t-supreme{color:var(--sup)}.t-cataphract{color:var(--cat)}.t-crossverse{color:var(--cvs)}
 .tier .i{width:14px;height:14px}.tile .tic{display:block;margin:0 auto 6px;width:28px;height:28px}.card h2 .tic{width:20px;height:20px}
 .sti{width:17px;height:17px}.item>span:first-child:has(.sti){display:inline-flex;align-items:center;gap:7px}
 .inl{display:inline-flex;align-items:center;gap:4px;vertical-align:middle}.inl .i{width:15px;height:15px}
@@ -462,6 +462,8 @@ Object.assign(IC,{
 't-divine':'<path class="f" d="M12 3l2.200 6.800L21 12l-6.800 2.200L12 21l-2.200-6.800L3 12l6.800-2.200z"/><path d="M12 3l2.200 6.800L21 12l-6.800 2.200L12 21l-2.200-6.800L3 12l6.800-2.200z"/>',
 't-mystical':'<circle class="f" cx="12" cy="7" r="3.500"/><circle class="f" cx="12" cy="17" r="3.500"/><circle class="f" cx="7" cy="12" r="3.500"/><circle class="f" cx="17" cy="12" r="3.500"/><circle cx="12" cy="7" r="3.500"/><circle cx="12" cy="17" r="3.500"/><circle cx="7" cy="12" r="3.500"/><circle cx="17" cy="12" r="3.500"/>',
 't-supreme':'<path class="f" d="M3 18h18l-1.500-9-4.500 4-3-6-3 6-4.500-4z"/><path d="M3 18h18l-1.500-9-4.500 4-3-6-3 6-4.500-4zM4 21h16"/>',
+'t-cataphract':'<path class="f" d="M12 3l7 2.5v5.5c0 4.8-3 8-7 10-4-2-7-5.2-7-10V5.5z"/><path d="M12 3l7 2.5v5.5c0 4.8-3 8-7 10-4-2-7-5.2-7-10V5.5zM12 7v6M9.5 9.5h5"/>',
+'t-crossverse':'<circle class="f" cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c3.2 3.4 3.2 12.6 0 16M12 4c-3.2 3.4-3.2 12.6 0 16"/>',
 ban:'<circle cx="12" cy="12" r="9"/><path d="M5.600 5.600l12.800 12.800"/>',
 okc:'<circle class="f" cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="9"/><path d="M8 12.500l2.700 2.700L16 9.500"/>',
 xc:'<circle class="f" cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/>',
@@ -478,11 +480,12 @@ const optIc=o=>{const k=o&&o.dataset&&o.dataset.ic;return k?(k.startsWith('t-')?
 const EMO=/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu,EMT={'\u269C':'Divine','\u{1F4AE}':'Mystical','\u2753':'Supreme','\u{1F7E1}':'Legendary'};
 const LOGO='<svg class="logo" viewBox="0 0 48 48" role="img" aria-label="Catch Panel"><defs><linearGradient id="lg" x2="1" y2="1"><stop style="stop-color:var(--lg1,#5b54e8)"/><stop offset="1" style="stop-color:var(--lg2,#c05cf0)"/></linearGradient></defs><rect width="48" height="48" rx="24" fill="url(#lg)"/><path d="M33 15a13 13 0 1 0 0 18" fill="none" style="stroke:var(--lgi,#fff)" stroke-width="5" stroke-linecap="round"/><circle cx="31" cy="24" r="4.500" style="fill:var(--lgi,#fff)"/></svg>';
 const PAGES=[['live','home','زنده'],['group','chat','گروه'],['accounts','users','اکانت‌ها'],['collection','album','کلکسیون'],['market','pirate','بلک مارکت'],['gifts','gift','گیفت'],['tools','tools','ابزارها'],['settings','settings','تنظیمات']];
-const TIERS=[['legendary','Legendary'],['divine','Divine'],['mystical','Mystical'],['supreme','Supreme']];
-const MODES=[['default','پیش‌فرض','همه‌ی اسپان‌ها؛ owner فقط Divine و Mystical و Supreme و اسم‌های فهرست دلخواه'],['ordinary','معمولی','اسپان‌های بدون نشان سطح'],...TIERS.map(t=>[t[0],t[1],'']),['none','خاموش','این اکانت هیچ‌وقت catch نمی‌کند']];
-const modeText=m=>String(m||'default').split(',').map(x=>x==='premium'?'Divine + Mystical + Supreme':(MODES.find(y=>y[0]===x)||[0,x])[1]).join(' + ');
-const modeHtml=m=>String(m||'default').split(',').map(x=>x==='premium'?'<span class="inl" role="img" aria-label="Divine, Mystical, Supreme">'+['divine','mystical','supreme'].map(tierIc).join('')+'</span>':TIERS.some(t=>t[0]===x)?'<span class="inl">'+tierIc(x)+esc((MODES.find(y=>y[0]===x)||[0,x])[1])+'</span>':esc((MODES.find(y=>y[0]===x)||[0,x])[1])).join(' + ');
-const modeBox=cur=>{const on=new Set(String(cur||'default').split(',').map(x=>x==='premium'?'divine,mystical,supreme':x).join(',').split(','));return '<div class="chips" id="mbox">'+MODES.map(m=>'<label class="chip" title="'+esc(m[2])+'"><input type="checkbox" name="cm" value="'+m[0]+'"'+(on.has(m[0])?' checked':'')+'> '+(TIERS.some(t=>t[0]===m[0])?tierIc(m[0]):'')+m[1]+'</label>').join('')+'</div><small class="mut" style="display:block;margin-top:6px">چند سطح را می‌شود با هم ترکیب کرد (مثلاً Divine + Mystical). «پیش‌فرض» و «خاموش» تنها هستند.</small>'};
+const TIERS=[['legendary','Legendary'],['divine','Divine'],['mystical','Mystical'],['supreme','Supreme'],['cataphract','Cataphract'],['crossverse','CrossVerse']];
+const RARE=t=>['legendary','divine','mystical','supreme','cataphract','crossverse'].includes(t);
+const MODES=[['default','پیش‌فرض','همه‌ی اسپان‌ها؛ owner فقط سطح‌های ویژه (Divine، Mystical، Supreme، Cataphract، CrossVerse) و اسم‌های فهرست دلخواه'],['ordinary','معمولی','اسپان‌های بدون نشان سطح'],...TIERS.map(t=>[t[0],t[1],'']),['none','خاموش','این اکانت هیچ‌وقت catch نمی‌کند']];
+const modeText=m=>String(m||'default').split(',').map(x=>x==='premium'?'سطح‌های ویژه':(MODES.find(y=>y[0]===x)||[0,x])[1]).join(' + ');
+const modeHtml=m=>String(m||'default').split(',').map(x=>x==='premium'?'<span class="inl" role="img" aria-label="سطح‌های ویژه">'+['divine','mystical','supreme','cataphract','crossverse'].map(tierIc).join('')+'</span>':TIERS.some(t=>t[0]===x)?'<span class="inl">'+tierIc(x)+esc((MODES.find(y=>y[0]===x)||[0,x])[1])+'</span>':esc((MODES.find(y=>y[0]===x)||[0,x])[1])).join(' + ');
+const modeBox=cur=>{const on=new Set(String(cur||'default').split(',').map(x=>x==='premium'?'divine,mystical,supreme,cataphract,crossverse':x).join(',').split(','));return '<div class="chips" id="mbox">'+MODES.map(m=>'<label class="chip" title="'+esc(m[2])+'"><input type="checkbox" name="cm" value="'+m[0]+'"'+(on.has(m[0])?' checked':'')+'> '+(TIERS.some(t=>t[0]===m[0])?tierIc(m[0]):'')+m[1]+'</label>').join('')+'</div><small class="mut" style="display:block;margin-top:6px">چند سطح را می‌شود با هم ترکیب کرد (مثلاً Divine + Mystical). «پیش‌فرض» و «خاموش» تنها هستند.</small>'};
 const readModes=()=>$$('#mbox input:checked').map(i=>i.value).join(',');
 let emojis=null,tok='',S=null,page='live',tool='checks',stab='conn',groups=null,dirty={},sig='',dsig='',busy=false,lastScroll=0,giftLevels=new Set(['mystical']),q='',filter='all',lq='',pending=null;
 let openAid=null;const ACCT={id:null,data:null,loading:false};
@@ -601,7 +604,7 @@ const kind=a=>!a.online||!a.enabled?'offline':a.flood||a.limit?'limited':a.muted
 const speedText=a=>(a.rate?fa(a.rate)+' در دقیقه':'—')+' <small class="mut">('+(a.speed_mode==='manual'?'ثابت '+fa(a.speed_fixed):'خودکار '+fa(a.speed_min)+'–'+fa(a.speed_max))+')</small>';
 const ownerTag=a=>a.is_owner?' <span class="badge acc">owner</span>':'';
 const tcls=v=>v?v[0].toUpperCase()+v.slice(1):'';
-const rb=r=>{const raw=String(r||''),l=raw.toLowerCase(),k=Object.keys(EMT).find(x=>raw.includes(x)),c=l.includes('legend')?'Legendary':l.includes('divine')?'Divine':l.includes('mystic')?'Mystical':l.includes('supreme')?'Supreme':(k?EMT[k]:''),t=raw.replace(EMO,'').trim()||c||'?';return '<span class="tier '+c+'">'+(c?tierIc(c.toLowerCase()):'')+esc(t)+'</span>'};
+const rb=r=>{const raw=String(r||''),l=raw.toLowerCase(),k=Object.keys(EMT).find(x=>raw.includes(x)),c=l.includes('legend')?'Legendary':l.includes('divine')?'Divine':l.includes('mystic')?'Mystical':l.includes('supreme')?'Supreme':l.includes('cataphract')?'Cataphract':l.includes('cross verse')||l.includes('crossverse')?'CrossVerse':(k?EMT[k]:''),t=raw.replace(EMO,'').trim()||c||'?';return '<span class="tier '+c+'">'+(c?tierIc(c.toLowerCase()):'')+esc(t)+'</span>'};
 const pic=(id,has)=>{const u=id&&IMG.mem.get(id+':s');if(IMG.none.has(id))has=0;return u?'<span class="pic done"><img src="'+u+'" alt="" decoding="async"></span>':has&&id?'<span class="pic" data-img="'+esc(id)+'"><span class="ph mut">'+ic('image')+'</span></span>':'<span class="pic done"><span class="ph mut">بدون تصویر</span></span>'};
 const SKG=()=>'<div class="cgrid" style="grid-column:1/-1" role="status" aria-label="در حال بارگذاری">'+Array.from({length:8},()=>'<div class="char"><i class="sk" style="height:180px;border-radius:20px"></i><i class="sk" style="width:60%;height:14px;margin-inline:auto"></i></div>').join('')+'</div>';
 const lineI=(i,t,s,e)=>'<div class="line">'+ic(i)+'<span>'+t+'<small>'+s+'</small></span>'+(e||'')+'</div>';
@@ -899,12 +902,12 @@ accounts(){const n=k=>S.accounts.filter(a=>kind(a)===k).length,sending=S.account
 collection(){return '<div id="col"></div>'},
 account(){return '<div id="acctpage" data-id="'+openAid+'"></div>'},
 gifts(){const G=S.gift||{},inv=S.inv||{},going=!!S.gifting,pct=G.total?Math.round(100*(G.done||0)/G.total):0;
- const rows=S.accounts.map(a=>{const v=inv[a.id]||{},c=k=>giftLevels.has(k)?'<b>'+fa(v[k]||0)+'</b>':fa(v[k]||0);return['<b>'+esc(a.name)+'</b>'+ownerTag(a),c('legendary'),c('divine'),c('mystical'),c('supreme'),fa(v.gifted||0)]});
+ const rows=S.accounts.map(a=>{const v=inv[a.id]||{},c=k=>giftLevels.has(k)?'<b>'+fa(v[k]||0)+'</b>':fa(v[k]||0);return['<b>'+esc(a.name)+'</b>'+ownerTag(a),c('legendary'),c('divine'),c('mystical'),c('supreme'),c('cataphract'),c('crossverse'),fa(v.gifted||0)]});
  return '<div class="note">پیام هدف: <b class="mono">'+esc(S.settings.gift_link)+'</b> (در تنظیمات تغییر می‌کند). هر اکانت سه‌تا سه‌تا (<span class="mono">/cgift ID ID ID</span>) در پاسخ می‌فرستد، Confirm می‌زند و تا رسید gift info را نبیند سراغ بسته‌ی بعد نمی‌رود؛ اکانت‌ها هم‌زمان کار می‌کنند.</div>'+
  (G.state?card('اجرای گیفت <span class="badge acc">'+esc(G.state)+'</span>','<div class="progress"><i style="width:'+pct+'%"></i></div><p class="mut">'+(G.level?esc(G.level)+(G.batch?' ×'+fa(G.batch):'')+' · ':'')+(G.account?esc(G.account)+' · ':'')+(G.current?esc(G.current)+' · ':'')+(G.total?fa(G.done||0)+' از '+fa(G.total):'')+(G.failed?' · '+fa(G.failed)+' ناموفق':'')+'</p>'):'')+
  '<section class="card"><h2>سطح‌ها را انتخاب کن</h2><div class="tiles">'+TIERS.map(l=>'<button class="tile '+tcls(l[0])+'" aria-pressed="'+giftLevels.has(l[0])+'" data-a="glevel" data-v="'+l[0]+'"'+(going?' disabled':'')+'>'+tierIc(l[0])+l[1]+'<b>'+fa(S.accounts.reduce((x,a)=>x+((inv[a.id]||{})[l[0]]||0),0))+'</b><span class="mut">کاراکتر آماده</span></button>').join('')+'</div><div class="row" style="margin-top:12px">'+
  (going?'<button class="btn bad" data-a="gift" data-v="cancel">توقف گیفت</button>':'<button class="btn" data-a="gift" data-v="sync">همگام‌سازی از آرشیو</button><button class="btn pri" data-a="gift" data-v="start">شروع گیفت</button>')+'</div></section>'+
- table(['اکانت','Legendary','Divine','Mystical','Supreme','گیفت‌شده'],rows,'اکانتی نیست')},
+ table(['اکانت','Legendary','Divine','Mystical','Supreme','Cataphract','CrossVerse','گیفت‌شده'],rows,'اکانتی نیست')},
 tools(){let c='';
  if(tool==='checks')c='<section class="card"><h2>بررسی لیمیت</h2><p class="mut">هر اکانت واجد روی آخرین کاراکتر /catch می‌فرستد؛ پیام لیمیت یعنی لیمیت‌شده، هر جواب دیگری یعنی آزاد.</p><button class="btn pri" data-a="probe" data-v="start"'+((S.probe&&(S.probe.state==='last'||S.probe.state==='next'))||!S.running?' disabled':'')+'>Check limits</button></section>'+probeCard()+'<section class="card"><h2>فعال‌سازی اکانت‌ها</h2><p class="mut">اکانت‌ها به گروه اضافه می‌شوند و دسترسی لازم را می‌گیرند.</p><button class="btn" data-a="control" data-v="admins"'+(S.busy?' disabled':'')+'>فعال‌سازی اکانت‌ها</button></section>';
  if(tool==='cleanup'){const players=S.accounts.filter(a=>!a.is_owner),names=l=>(l||[]).map(x=>'<span class="badge">'+esc(x)+'</span>').join(' ')||'—';
@@ -912,7 +915,7 @@ tools(){let c='';
   const lists=players.filter(a=>(S.reports[a.id]||{}).keep).map(a=>card(esc(a.name),'<p><b>حذف می‌شود:</b> '+names(S.reports[a.id].remove)+'</p><p><b>می‌ماند:</b> '+names(S.reports[a.id].keep)+'</p>')).join('');
   c='<div class="note bad"><b>Cleanup برگشت‌پذیر نیست.</b> گروه‌ها و کانال‌ها ترک می‌شوند و چت‌های خصوصی و ربات‌ها حذف و بلاک می‌شوند. owner، گروه بازی، ربات‌های پنل، عضویت‌های اجباری، Keep list، پیام‌های سرویس تلگرام، Saved Messages و چت‌های ساخته‌ی خود اکانت حفظ می‌شوند. اول اسکن کن و فهرست را بررسی کن.</div><div class="row" style="margin-bottom:12px"><button class="btn sm" data-a="selall">انتخاب همه</button><button class="btn sm" data-a="selnone">هیچ‌کدام</button><span class="sp"></span>'+(S.cleaning?'<button class="btn bad" data-a="clean" data-v="cancel">لغو</button>':'<button class="btn" data-a="clean" data-v="scan">اسکن انتخابی‌ها</button><button class="btn bad" data-a="clean" data-v="start">پاک‌سازی</button>')+'</div>'+table(['اکانت','وضعیت','جزئیات'],rows,'اکانتی نیست')+'<div style="margin-top:14px">'+lists+'</div>'}
  if(tool==='logs')c='<div class="row" style="margin-bottom:10px"><input type="search" class="search" id="lq" placeholder="فیلتر لاگ" aria-label="فیلتر لاگ" value="'+esc(lq)+'"></div><div class="log" id="lg-box">'+logHtml()+'</div>';
- return '<div style="margin-bottom:14px">'+chips([['checks','بررسی و راه‌اندازی'],['cleanup','Cleanup'],['logs','لاگ‌ها']],tool,'tool')+'</div>'+c},
+ return '<div style="margin-bottom:14px">'+chips([['checks','بررسی و راه‌اندازی'],['cleanup','Cleanup'],['logs','لاگ‌ها']],tool,'tool')+'</div>'+(tool==='checks'?brainCard():'')+c},
 settings(){const c=Object.assign({},S.settings,dirty);
  const fld=(k,t,d,ctl)=>'<div class="field'+(k in dirty?' dirty':'')+'"><span><b>'+t+'</b><small>'+d+'</small></span><span class="ctl">'+ctl+'</span></div>';
  const inp=(k,x)=>'<input '+(/type=/.test(x||'')?'':'type="text" ')+'class="mono" data-k="'+k+'" value="'+esc(c[k])+'" '+(x||'')+'>',ta=k=>'<textarea class="mono" data-k="'+k+'" rows="4">'+esc(c[k])+'</textarea>';
@@ -923,9 +926,13 @@ settings(){const c=Object.assign({},S.settings,dirty);
  catch:fld('owner_wanted','فهرست دلخواه owner (Legendary)','هر خط یک اسم. owner همراه بقیه از ربات کمکی می‌پرسد و اسم‌های فهرست را خودش می‌گیرد؛ خالی یعنی خاموش.',ta('owner_wanted'))+fld('keep_list','Keep list','چت‌هایی که Cleanup هرگز حذف نمی‌کند. هر خط یک @username، لینک یا ID.',ta('keep_list'))+fld('gift_link','پیام هدف گیفت','لینک پیامی داخل گروه بازی؛ گیفت به فرستنده‌ی آن می‌رود.',inp('gift_link','placeholder="https://t.me/c/…/…"'))+fld('archive_group','گروه آرشیو','هر کاراکتر گرفته‌شده (عکس، اسم، ID، سطح، انیمه، گیرنده) اینجا فرستاده می‌شود؛ قدیمی‌ها یک‌بار. خالی یعنی خاموش.',inp('archive_group','placeholder="@group"'))+supCard(c),
  rotate:rotCard(c),backup:backupCard(),emoji:emojiCard(),look:wallCard()};
  return '<div style="margin-bottom:14px">'+chips([['speed','سرعت'],['conn','اتصال'],['catch','catch و داده'],['rotate','پیچیده‌سازی'],['emoji','ایموجی'],['backup','بکاپ'],['look','پس‌زمینه']],stab,'stab')+'</div>'+(stab==='backup'?T[stab]:'<section class="card">'+T[stab]+'</section>')}};
-const TIER_OPTS=[['','بدون برچسب'],['legendary','Legendary'],['divine','Divine'],['mystical','Mystical'],['supreme','Supreme'],['ignore','نادیده گرفتن']];
+const TIER_OPTS=[['','بدون برچسب'],['legendary','Legendary'],['divine','Divine'],['mystical','Mystical'],['supreme','Supreme'],['cataphract','Cataphract'],['crossverse','CrossVerse'],['ignore','نادیده گرفتن']];
 let packText='',brush='legendary';
-const LV=[['legendary','Legendary'],['divine','Divine'],['mystical','Mystical'],['supreme','Supreme'],['ignore','نادیده']];
+const LV=[['legendary','Legendary'],['divine','Divine'],['mystical','Mystical'],['supreme','Supreme'],['cataphract','Cataphract'],['crossverse','CrossVerse'],['ignore','نادیده']];
+function brainCard(){const B=S.brain||{},p=(B.pace==null?1:B.pace),labels=B.labels||['عادی','تند','حداکثر'],pr=Math.round((B.pressure||0)*100);
+ return '<section class="card"><h2>'+ic('shuf')+' هوش اتوماتیک</h2><p class="mut">سرعت عملیات را با وضعیت تلگرام تنظیم می‌کند: بعد از هر FloodWait همه‌چیز خودکار آروم‌تر می‌شود و وقتی فضا آزاد شد تندتر؛ سورس‌های بلک مارکت خودش بهترین اکانت‌ها را انتخاب می‌کند و بچ‌ها متناسب با وضعیت بزرگ می‌شوند.</p>'+
+ '<div class="row" style="margin:10px 0">'+[0,1,2].map(v=>'<button class="btn sm'+(p===v?' pri':'')+'" data-a="pace" data-v="'+v+'">'+labels[v]+'</button>').join('')+'<span class="sp"></span><span class="mut">فشار فلود '+fa(pr)+'٪ · '+fa(B.floods||0)+' فلود اخیر · '+fa(B.decisions||0)+' تصمیم خودکار</span></div>'+
+ (S.settings&&S.settings.pace!=null&&String(p)!==S.settings.pace?'<p class="mut"><small>تغییر بعد از ذخیره اعمال می‌شود.</small></p>':'')+'</section>'}
 function emojiCard(){if(!emojis)return '<p class="mut">در حال بارگذاری…</p>';
  const img=(e,n)=>e.pic?'<img src="'+e.pic+'" width="'+n+'" height="'+n+'" alt="'+esc(e.fallback||'')+'">':'<span style="font-size:'+(n-8)+'px">'+esc(e.fallback||'?')+'</span>';
  const packs={};emojis.forEach(e=>(packs[e.pack]=packs[e.pack]||[]).push(e));
@@ -1094,13 +1101,13 @@ function draw(force){if(!S)return;if(!$('#view'))shell();
  header();dockBar();saveBar();
  if(!force){
   if(page==='tools'&&tool==='logs'&&$('#lg-box')){const bx=$('#lg-box'),h=logHtml();if(bx.innerHTML!==h)bx.innerHTML=h;return}
-  if((page==='settings'||page==='collection'||page==='account'||XPAGES.includes(page))&&sig.startsWith(page))return;
+  if((page==='settings'||page==='collection'||page==='account'||(XPAGES.includes(page)&&window.CP&&CP.mount))&&sig.startsWith(page))return;
   const ae=document.activeElement;if(ae&&ae.closest&&ae.closest('#view')&&/INPUT|TEXTAREA|SELECT/.test(ae.tagName))return;
   if(Date.now()-lastScroll<1500)return}
  const html=(OFFLINE&&page!=='collection')?'<div class="note">آفلاین هستی؛ فقط کلکسیون در دسترس است.</div>':VIEW[page]();if(sig===page+html)return;
  const v=$('#view'),y=lastPage===page?window.scrollY:0,sc=$$('#view .tbl').map(x=>[x.scrollLeft,x.scrollTop]);v.style.minHeight=v.offsetHeight+'px';lastPage===page?keepPills(v,()=>{morph(v,html)}):v.innerHTML=html;lastPage=page;sig=page+html;
  $$('#view .tbl').forEach((x,i)=>{if(sc[i]){x.scrollLeft=sc[i][0];x.scrollTop=sc[i][1]}});window.scrollTo(0,y);v.style.minHeight='';
- if(page==='collection')colMount();else if(page==='account')acctMount();else if(page==='group')grpMount();else if(XPAGES.includes(page)){window.CP&&CP.mount&&CP.mount(page)}else observe();place();if(rev){rev=0;reveal(v)}}
+ if(page==='collection')colMount();else if(page==='account')acctMount();else if(page==='group')grpMount();else if(XPAGES.includes(page)){if(window.CP&&CP.mount)CP.mount(page);else sig=''}else observe();place();if(rev){rev=0;reveal(v)}}
 function morph(el,html){const t=el.cloneNode(false);t.innerHTML=html;patch(el,t)}
 function patch(o,n){const a=[...o.childNodes],b=[...n.childNodes];b.forEach((y,i)=>{const x=a[i];
  if(!x)o.appendChild(y);
@@ -1237,7 +1244,7 @@ function swNote(){
 const nap=ms=>new Promise(z=>setTimeout(z,ms));
 const offEl=document.createElement('div');offEl.id='offl';offEl.textContent='آفلاین';document.body.appendChild(offEl);
 const offBadge=()=>offEl.classList.toggle('on',OFFLINE);
-const STUB=()=>({running:false,busy:false,accounts:[],settings:{},logs:[],history:[],hours:[],inv:{},total:0,reports:{},archive:{},gift:{},probe:{},offline:true});
+const STUB=()=>({running:false,busy:false,accounts:[],settings:{},logs:[],history:[],hours:[],inv:{},total:0,reports:{},archive:{},gift:{},probe:{},brain:{},offline:true});
 function goOffline(){if(!S)S=STUB();if(!OFFLINE){OFFLINE=true;offBadge()}
  if(page!=='collection'){page='collection';history.replaceState(null,'',pathNow())}
  sig='';dsig='';draw(true)}
@@ -1277,7 +1284,7 @@ function dlPaint(){dlFill();const b=$('#dlbar');if(!b)return;const D=col.dl;
  if(D&&D.run){const pct=D.total?Math.round(100*(D.done+D.fail)/D.total):0;
   b.innerHTML='<div class="dl"><div class="progress"><i style="width:'+pct+'%"></i></div><div class="row"><span>'+(D.mode==='zip'?'ساخت ZIP':'ذخیره در مرورگر')+': '+mb(D.bytes)+' مگابایت · '+fa(D.done)+' از '+fa(D.total)+' عکس'+(D.fail?' · '+fa(D.fail)+' ناموفق':'')+'</span><span class="sp"></span><button class="btn sm" data-a="dlpop">جزئیات</button><button class="btn sm bad" data-a="dlstop">توقف</button></div></div>';return}
  const all=colList(),n=col.sel.size,cnt=n||all.length,have=(col.chars||[]).filter(c=>c.char_id&&SAVED.has(c.char_id)).length,total=(col.chars||[]).filter(c=>c.char_id).length;
- b.innerHTML='<div class="dl"><div class="row"><button class="btn sm'+(col.selmode?' pri':'')+'" data-a="dlsel">'+(col.selmode?'پایان انتخاب':'انتخاب')+'</button>'+(col.selmode?'<button class="btn sm" data-a="dlall">همه</button><button class="btn sm" data-a="dlnone">هیچ</button>':'')+'<span class="mut">'+(n?fa(n)+' انتخاب‌شده':'')+'</span><span class="sp"></span><span class="mut">'+fa(have)+' از '+fa(total)+' در مرورگر ذخیره است'+(D&&D.err?' · '+esc(D.err):'')+'</span></div>'+
+ b.innerHTML='<div class="dl"><div class="row"><button class="btn sm'+(col.selmode?' pri':'')+'" data-a="dlsel">'+(col.selmode?'پایان انتخاب':'انتخاب')+'</button>'+(col.selmode?'<button class="btn sm" data-a="dlall">همه</button><button class="btn sm" data-a="dlnone">هیچ</button><button class="btn sm bad" data-a="colgift"'+(n?'':' disabled')+'>'+ic('gift')+'اهدا ('+fa(n)+')</button>':'')+'<span class="mut">'+(n?fa(n)+' انتخاب‌شده':'')+'</span><span class="sp"></span><span class="mut">'+fa(have)+' از '+fa(total)+' در مرورگر ذخیره است'+(D&&D.err?' · '+esc(D.err):'')+'</span></div>'+
   '<div class="row" style="margin-top:8px"><button class="btn" data-a="dlcache"'+(cnt?'':' disabled')+'>ذخیره در مرورگر ('+fa(cnt)+')</button><button class="btn pri" data-a="dlzip"'+(cnt?'':' disabled')+'>دانلود ZIP ('+fa(cnt)+')</button></div></div>'}
 
 /* selected characters, or (nothing selected) every character the filters show */
@@ -1299,6 +1306,9 @@ async function runDl(mode){if(col.dl&&col.dl.run)return;
  dlPaint();
  toast(D.abort?'متوقف شد':(mode==='zip'?'ZIP آماده شد':'ذخیره شد')+': '+fa(D.done)+' عکس'+(D.fail?'، '+fa(D.fail)+' ناموفق':''),D.fail&&!D.done?1:0)}
 Object.assign(ACT,{
+ colgift(v,t){if(!col.sel.size)return toast('اول کاراکتر انتخاب کن',1);const ids=[...col.sel];
+  confirmBox('اهدا به مقصد','ارسال '+fa(ids.length)+' کاراکتر انتخاب‌شده به مقصد بلک مارکت؛ اکانت‌های فرستنده خودکار و هوشمند انتخاب می‌شوند.',()=>act(t,()=>api('/api/market/send',{char_ids:ids}),'انتقال شروع شد').then(()=>{col.sel.clear();col.selmode=false;go('market')}))},
+ pace(v,t){act(t,()=>api('/api/settings',{pace:String(v)}),'ذخیره شد')},
  dlsel(){col.selmode=!col.selmode;colGrid();dlPaint()},
  dlall(){colList().forEach(c=>col.sel.add(c.char_id));colGrid();dlPaint()},
  dlnone(){col.sel.clear();colGrid();dlPaint()},

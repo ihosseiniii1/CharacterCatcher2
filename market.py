@@ -1,7 +1,15 @@
-"""Black market: move chosen characters from any panel account to one destination account.
+"""Black market: move chosen characters from one or many panel accounts to one destination account.
 
-A temporary supergroup is made (source account + destination account + game bot), every character is given
-with /cgift one at a time (the next only after the receipt), then the group is deleted."""
+A temporary supergroup is made (every source account + the destination + the game bot), every character is
+given with /cgift one at a time (the next only after the receipt), then the group is deleted.
+
+Who does what is decided automatically (brain.py):
+ - the payload may name the sources ({items: [{aid, ids}]}, or legacy {from, ids}), or only the characters
+   ({char_ids: [...]}) — in the latter case the best holding account is picked per character;
+ - an offline source is connected, and one that will not connect is quietly dropped from the plan;
+ - the group is built by the first source, then the destination, then the other sources, then other
+   panel accounts — whoever Telegram allows (a spamreported account is skipped, never blocking).
+"""
 import asyncio
 import random
 import time
@@ -10,13 +18,16 @@ from flask import jsonify, request
 from telethon import errors, utils
 from telethon.tl import functions
 
+import brain
 import gifts
 import joins
 
 DEFAULT_TARGET = 338266658      # @iHobit
 
-EXTRA_MAKERS = 5        # when source and destination cannot create the group, this many other panel accounts may try
+EXTRA_MAKERS = 5        # when no participant can create the group, this many other panel accounts may try
 CREATE_TRIES = 2        # one party may build its group this often (the link of a brand-new group can be refused once)
+MAX_PER_SOURCE = 50     # characters one account hands over in a single transfer
+MAX_SOURCES = 10        # accounts at once in one group
 
 # Telegram refuses these accounts outright (spamreported, too many channels, deactivated...): creating a
 # group with them is pointless, the next account has to build it. They still join the group as normal.
@@ -46,23 +57,75 @@ async def online(engine, aid):
     return client
 
 
-async def start(engine, src, char_ids):
+def resolve_plan(engine, data):
+    """-> ([(acc_row, [char_id, ...])], [ids nobody holds]) from the request body.
+    {items: [{aid, ids}]} / {from, ids} name the sources; {char_ids: [...]} lets the brain pick them."""
+    raw = {}
+    items = data.get("items")
+    if isinstance(items, list):
+        for it in items[:MAX_SOURCES]:
+            if not isinstance(it, dict):
+                continue
+            try:
+                aid = int(it.get("aid") or 0)
+            except (TypeError, ValueError):
+                continue
+            ids = [str(i).strip() for i in (it.get("ids") or []) if str(i).strip().isdigit()][:MAX_PER_SOURCE]
+            if aid and ids:
+                raw.setdefault(aid, []).extend(ids)
+    elif data.get("char_ids"):
+        ids = [str(i).strip() for i in (data.get("char_ids") or []) if str(i).strip().isdigit()][:200]
+        return brain.pick_sources(engine, ids)
+    else:                                   # the original single-source payload
+        ids = [str(i).strip() for i in (data.get("ids") or []) if str(i).strip().isdigit()][:MAX_PER_SOURCE]
+        try:
+            src = int(data.get("from") or 0)
+        except (TypeError, ValueError):
+            src = 0
+        if src and ids:
+            raw[src] = ids
+    plan, missing = [], []
+    for aid, ids in raw.items():
+        acc = engine.db.account(aid)
+        if acc:
+            plan.append((acc, list(dict.fromkeys(ids))))
+        else:
+            missing.extend(ids)
+    return plan, missing
+
+
+async def start(engine, data):
     if busy(engine):
         raise ValueError("یک انتقال در حال انجام است")
     if engine.gift_task and not engine.gift_task.done():
         raise ValueError("گیفت گروهی در حال اجراست؛ اول آن را متوقف کنید")
-    ids = [str(i).strip() for i in (char_ids or []) if str(i).strip().isdigit()][:50]
-    if not ids:
+    plan, missing = resolve_plan(engine, data or {})
+    if missing:
+        raise ValueError("این کاراکترها الان در هیچ اکانتی موجود نیستند (یا قبلاً گیفت شده‌اند): "
+                         + "، ".join(missing[:10]) + (" …" if len(missing) > 10 else ""))
+    if not plan:
         raise ValueError("هیچ کاراکتری انتخاب نشده")
     tg = target_tg(engine.db.rows)
     dst = engine.db.rows("SELECT * FROM accounts WHERE tg_id=?", (tg,))
     if not dst:
         raise ValueError(f"اکانت مقصد ({tg}) داخل پنل لاگین نیست")
-    acc = engine.db.account(int(src))
-    if not acc or acc["id"] == dst[0]["id"]:
-        raise ValueError("اکانت فرستنده را درست انتخاب کنید (غیر از مقصد)")
-    engine.market = dict(state="اتصال اکانت‌ها", done=0, total=len(ids), error="", source=acc["name"])
-    engine.market_task = asyncio.create_task(run(engine, acc, dst[0], ids))
+    dest = dst[0]
+    srcs = []
+    for acc, ids in plan:
+        if acc["id"] == dest["id"]:
+            if len(plan) == 1:
+                raise ValueError("اکانت فرستنده را درست انتخاب کنید (غیر از مقصد)")
+            missing.extend(ids)             # the destination cannot hand over to itself: drop that part
+            continue
+        srcs.append((acc, ids))
+    if not srcs:
+        raise ValueError("هیچ اکانت فرستنده‌ای باقی نماند")
+    names = [a["name"] for a, _ in srcs]
+    label = names[0] if len(names) == 1 else f"{names[0]} + {len(names) - 1} اکانت دیگر"
+    total = sum(len(i) for _, i in srcs)
+    engine.market = dict(state="اتصال اکانت‌ها", done=0, total=total, error="", source=label)
+    engine.log(f"🕶 انتقال شروع شد: {total} کاراکتر از {len(srcs)} اکانت به {dest['name']}")
+    engine.market_task = asyncio.create_task(run(engine, srcs, dest))
 
 
 async def cancel(engine):
@@ -160,7 +223,7 @@ async def build(engine, job, maker, joiners, label, tries=CREATE_TRIES):
             await maker(functions.channels.InviteToChannelRequest(channel, [bot]))
             link = (await maker(functions.messages.ExportChatInviteRequest(utils.get_input_peer(chat)))).link
             code = link.rsplit("/", 1)[-1].lstrip("+")
-            await asyncio.sleep(2)      # a link of a brand new group may not be accepted at once
+            await brain.nap(engine, 1.2, 2.0)      # a link of a brand new group may not be accepted at once
             views = {}
             for joiner in joiners:
                 seen = await bring_in(engine, maker, joiner, channel, chat.id, code)
@@ -182,59 +245,89 @@ async def build(engine, job, maker, joiners, label, tries=CREATE_TRIES):
                     await maker(functions.channels.DeleteChannelRequest(utils.get_input_channel(chat)))
                 except Exception as e:
                     engine.log(f"🕶 گروه موقت حذف نشد ({type(e).__name__})")
-        await asyncio.sleep(3)
+        await brain.nap(engine, 1.4, 2.4)
     return None
 
 
-async def make_group(engine, job, client, other):
-    """A temporary group holding both accounts and the game bot.
+async def make_group(engine, job, clients, order):
+    """A temporary group holding every participant (all sources + the destination) and the game bot.
+    clients: {account_id: client}; order: the account ids in build-attempt order.
     -> (maker's client, maker's input channel, {client: that account's view of the group})
 
-    Who builds the group, in turn: the source first; if Telegram refuses it (spamreported, too many
-    groups, ...), the destination; and when neither of the two can, other enabled accounts of the panel
-    build it for them, one after another. Whoever built it is returned as the maker — only the maker can
-    delete the group at the end — while the gifts always flow source → destination exactly as before."""
-    for maker, joiners, label in ((client, [other], "اکانت فرستنده"), (other, [client], "اکانت مقصد")):
-        made = await build(engine, job, maker, joiners, label)
+    The first candidate builds the group; if Telegram refuses it (spamreported, too many groups, ...),
+    the next candidate tries, and when none of the participants can, other enabled accounts of the
+    panel build it for them, one after another. Whoever built it is returned as the maker — only the
+    maker can delete the group at the end — while every participant joins it as a member."""
+    party = list(clients.values())
+    for aid in order:
+        label = engine.db.account(aid)
+        made = await build(engine, job, clients[aid], [c for c in party if c is not clients[aid]],
+                           f"اکانت {label['name'] if label else aid}",
+                           tries=CREATE_TRIES if aid == order[0] else 1)
         if made is not None:
             return made
-    for aid in other_makers(engine, client, other):
-        acc = engine.db.account(aid) or {}
-        name = acc.get("name") or f"اکانت {aid}"
+    for hid in other_makers(engine, party):
+        acc = engine.db.account(hid) or {}
+        name = acc.get("name") or f"اکانت {hid}"
         job["state"] = f"ساخت گروه موقت با کمک {name}"
         try:
-            maker = await online(engine, aid)
+            maker = await online(engine, hid)
         except Exception as e:
             engine.log(f"🕶 اکانت کمکی {name} وصل نشد ({type(e).__name__}: {e})")
             continue
-        made = await build(engine, job, maker, [client, other], f"اکانت کمکی {name}", tries=1)
+        made = await build(engine, job, maker, party, f"اکانت کمکی {name}", tries=1)
         if made is not None:
             return made
-    raise RuntimeError("هیچ اکانتی نتوانست گروه موقت را بسازد (فرستنده، مقصد و اکانت‌های کمکی همه محدود بودند)")
+    raise RuntimeError("هیچ اکانتی نتوانست گروه موقت را بسازد (فرستنده‌ها، مقصد و اکانت‌های کمکی همه محدود بودند)")
 
 
-async def run(engine, acc, dst, ids):
+def other_makers(engine, party):
+    """Ids of other enabled panel accounts (online ones first) that may build the group when none of
+    the participants is allowed to. The participants themselves are never candidates."""
+    used = {aid for aid, c in engine.clients.items() if any(c is p for p in party)}
+    ids = [r["id"] for r in engine.db.rows("SELECT id FROM accounts WHERE enabled=1 ORDER BY id")
+           if r["id"] not in used]
+    return ([aid for aid in ids if aid in engine.clients]
+            + [aid for aid in ids if aid not in engine.clients])[:EXTRA_MAKERS]
+
+
+async def run(engine, srcs, dst):
     job, maker, channel, keep = engine.market, None, None, False
     try:
-        client = await online(engine, acc["id"])
-        other = await online(engine, dst["id"])
-        maker, channel, views = await make_group(engine, job, client, other)
-        peer = utils.get_input_peer(views[client])
-        anchor = await other.send_message(utils.get_input_peer(views[other]), "🎁")
-        await asyncio.sleep(2)
-        for n, cid in enumerate(ids):
-            rows = engine.db.rows("SELECT id,name,char_id,rarity,anime FROM history WHERE account_id=? AND char_id=? "
-                                  "AND COALESCE(gifted,0)=0 ORDER BY id LIMIT 1", (acc["id"], cid))
-            item = rows[0] if rows else dict(id=-1, name="", char_id=cid, rarity="", anime="")
-            job["state"] = f"گیفت {item['name'] or cid}"
-            await gifts.gift_one(engine, acc["id"], peer, anchor.id, [item], None)
-            job["done"] += 1
-            engine.db.run("INSERT INTO history(at,account_id,account,name,char_id,rarity,anime,gifted) "
-                          "VALUES(?,?,?,?,?,?,?,0)", (time.time(), dst["id"], dst["name"], item["name"], cid,
-                                                     item["rarity"], item["anime"]))
-            engine.log(f"🕶 {acc['name']} → {dst['name']}: {item['name'] or '?'} (ID {cid})")
-            if n + 1 < len(ids):
-                await asyncio.sleep(random.uniform(2.5, 4))
+        clients = {}
+        plan = []
+        for acc, ids in srcs:
+            try:
+                clients[acc["id"]] = await online(engine, acc["id"])
+                plan.append((acc, ids))
+            except Exception as e:      # the brain drops a source that stays dark instead of failing all
+                engine.log(f"🕶 اکانت فرستنده {acc['name']} وصل نشد؛ از این انتقال حذف شد ({type(e).__name__}: {e})")
+                job["total"] -= len(ids)
+        if not plan:
+            raise ValueError("هیچ اکانت فرستنده‌ای آنلاین نشد")
+        clients[dst["id"]] = await online(engine, dst["id"])
+        order = [plan[0][0]["id"], dst["id"]] + [a["id"] for a, _ in plan[1:]]
+        maker, channel, views = await make_group(engine, job, clients, order)
+        peer_dst = utils.get_input_peer(views[clients[dst["id"]]])
+        anchor = await clients[dst["id"]].send_message(peer_dst, "🎁")
+        await brain.nap(engine, 1.2, 1.8)
+        for n, (acc, ids) in enumerate(plan):
+            src_client = clients[acc["id"]]
+            peer = utils.get_input_peer(views[src_client])
+            many = len(plan) > 1
+            for k, cid in enumerate(ids):
+                rows = engine.db.rows("SELECT id,name,char_id,rarity,anime FROM history WHERE account_id=? AND char_id=? "
+                                      "AND COALESCE(gifted,0)=0 ORDER BY id LIMIT 1", (acc["id"], cid))
+                item = rows[0] if rows else dict(id=-1, name="", char_id=cid, rarity="", anime="")
+                job["state"] = f"گیفت {item['name'] or cid}" + (f" ({acc['name']})" if many else "")
+                await gifts.gift_one(engine, acc["id"], peer, anchor.id, [item], None)
+                job["done"] += 1
+                engine.db.run("INSERT INTO history(at,account_id,account,name,char_id,rarity,anime,gifted) "
+                              "VALUES(?,?,?,?,?,?,?,0)", (time.time(), dst["id"], dst["name"], item["name"], cid,
+                                                         item["rarity"], item["anime"]))
+                engine.log(f"🕶 {acc['name']} → {dst['name']}: {item['name'] or '?'} (ID {cid})")
+                if k + 1 < len(ids) or n + 1 < len(plan):
+                    await brain.nap(engine, 1.2, 2.2)
         job["state"] = "تمام شد"
     except asyncio.CancelledError:
         job["state"] = "لغو شد"
@@ -281,7 +374,7 @@ def register(app, engine, db, wait):
     def market_action(action):
         data = body()
         if action == "send":
-            wait(start(engine, data.get("from"), data.get("ids")))
+            wait(start(engine, data))
         elif action == "cancel":
             wait(cancel(engine))
         elif action == "target":
@@ -309,3 +402,35 @@ def register(app, engine, db, wait):
                           (head.get("anime", ""), char_id))
         return jsonify(name=head.get("name", ""), rarity=head.get("rarity", ""), anime=head.get("anime", ""),
                        catches=len(rows), holders=list(holders.values()), timeline=rows[:15], related=related)
+
+    @app.get("/api/name/<path:uname>/profile")
+    def name_profile(uname):
+        """The profile of one character NAME (e.g. 'Boa Hancock'): every variant of it, who holds what,
+        and the newest catches. The panel opens it as /char/<name> when the id is not a number."""
+        uname = (uname or "").strip()
+        if not uname:
+            raise ValueError("نام کاراکتر خالی است")
+        rows = db.read("SELECT char_id,name,rarity,anime,at,account_id,account,COALESCE(gifted,0) AS gifted "
+                       "FROM history WHERE name=? COLLATE NOCASE ORDER BY at DESC", (uname,))
+        variants, holders, rcount, acount = {}, {}, {}, {}
+        for r in rows:
+            v = variants.setdefault(r["char_id"], dict(char_id=r["char_id"], name=r["name"] or uname,
+                                                       rarity=r["rarity"], anime=r["anime"], n=0))
+            v["n"] += 1
+            if not v["rarity"]:
+                v["rarity"] = r["rarity"]
+            if r["gifted"]:
+                continue
+            h = holders.setdefault(r["account_id"], dict(id=r["account_id"], name=r["account"], n=0, ids=[]))
+            h["n"] += 1
+            if r["char_id"] not in h["ids"]:
+                h["ids"].append(r["char_id"])
+            if r["rarity"]:
+                rcount[r["rarity"]] = rcount.get(r["rarity"], 0) + 1
+            if r["anime"]:
+                acount[r["anime"]] = acount.get(r["anime"], 0) + 1
+        top = lambda d: max(d, key=d.get) if d else ""
+        return jsonify(name=uname, rarity=top(rcount), anime=top(acount), catches=len(rows),
+                       holders=sorted(holders.values(), key=lambda h: -h["n"]),
+                       timeline=rows[:15],
+                       related=sorted(variants.values(), key=lambda v: -v["n"])[:60])

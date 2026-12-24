@@ -16,6 +16,7 @@ from werkzeug.exceptions import HTTPException
 from werkzeug.serving import make_server
 
 import backup
+import brain
 import codes
 import extra_groups
 import gifts
@@ -35,7 +36,7 @@ RESTORE_BODY = 40 * 1024 * 1024
 WALL_BODY = 1_300_000           # one background picture: 950 000 characters + a thumbnail + JSON
 GZIP_MIN = 1024
 LIMITS = {"multi_count": (1, 10), "helper_timeout": (5, 120), "result_timeout": (5, 120), "group_rate": (0, 3000), "ask_parallel": (0, 100), "flood_slow_minutes": (0, 180),
-          "rotate_minutes": (5, 1440)}
+          "rotate_minutes": (5, 1440), "pace": (0, 2)}
 PUBLIC_SETTINGS = tuple(DEFAULTS)
 DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
 
@@ -208,6 +209,7 @@ def create_app(db, engine, loop):
                        gifting=bool(engine.gift_task and not engine.gift_task.done()),
                        probe=engine.probe_view(),
                        rotation=engine.rotation.view(),
+                       brain=brain.view(engine),
                        inv=big["inv"],
                        cleaning=bool(engine.clean_task and not engine.clean_task.done()),
                        reports={str(k): dict(v) for k, v in list(engine.reports.items())},
@@ -534,7 +536,7 @@ def create_app(db, engine, loop):
     def emoji_set():
         body = request.get_json(silent=True) or {}
         tier = str(body.get("tier", ""))
-        if tier not in ("", "legendary", "divine", "mystical", "supreme", "ignore"):
+        if tier not in ("", "legendary", "divine", "mystical", "supreme", "cataphract", "crossverse", "ignore"):
             raise ValueError("Invalid tier")
         db.run("UPDATE emoji SET tier=? WHERE doc_id=?", (tier, int(body.get("id"))))
         engine.load_emoji()

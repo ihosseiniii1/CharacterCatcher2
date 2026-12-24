@@ -26,8 +26,10 @@ PREMIUM_MARKS = (("\u269c", "divine"), ("\U0001F4AE", "mystical"), ("\u2753", "s
 
 
 def spawn_tier(text: str, message=None, emoji=None) -> str:
-    """'divine' (⚜️), 'mystical' (💮) or 'supreme' (❓) when the spawn message carries that mark, else ''.
-    Looks at the plain text first, then at the whole message (the mark may also be a caption)."""
+    """'divine' (⚜️), 'mystical' (💮), 'supreme' (❓) — or another labelled tier ('cataphract',
+    'crossverse') — when the spawn message carries that mark, else ''.
+    An emoji explicitly labelled 'ignore' in Settings wins over everything: 'ignore' is returned and
+    the spawn is never chased. Looks at the premium emoji ids first, then at the plain text marks."""
     if message is not None and emoji:
         # Premium (custom) emoji: the exact emoji id is in the message even for non-premium accounts.
         for ent in getattr(message, "entities", None) or []:

@@ -84,7 +84,7 @@ button{cursor:pointer}
 .eyebrow{display:flex;align-items:center;gap:8px}
 .eyebrow small{color:var(--mut)}
 .tier{display:inline-flex;align-items:center;gap:6px;padding:3px 12px;border-radius:99px;font-size:12px;font-weight:700;color:var(--c,var(--com));background:color-mix(in srgb,var(--c,var(--com)) 14%,transparent);border:1px solid color-mix(in srgb,var(--c,var(--com)) 40%,transparent)}
-.tier.Legendary{--c:var(--leg)}.tier.Divine{--c:var(--div)}.tier.Mystical{--c:var(--mys)}.tier.Supreme{--c:var(--sup)}
+.tier.Legendary{--c:var(--leg)}.tier.Divine{--c:var(--div)}.tier.Mystical{--c:var(--mys)}.tier.Supreme{--c:var(--sup)}.tier.Cataphract{--c:#c96a2e}.tier.CrossVerse{--c:#5a9be0}
 h1{margin:0;font-size:26px;line-height:1.35;overflow-wrap:anywhere}
 .anime{margin:-8px 0 0;color:var(--mut)}
 .facts{display:grid;gap:0;border-radius:20px;background:var(--surf2);padding:4px 16px}
@@ -170,7 +170,7 @@ try{const m=localStorage.getItem('cp_theme')||'system',dark=m==='dark'||m==='bla
 const src=(c,size,dl)=>'/img/'+encodeURIComponent(c.char_id)+'?size='+size+'&k='+encodeURIComponent(KEY)+(dl?'&dl=1':'');
 const EMO=/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu,EMT={'\u269C':'Divine','\u{1F4AE}':'Mystical','\u2753':'Supreme','\u{1F7E1}':'Legendary'};
 function tierOf(r){const raw=String(r||''),l=raw.toLowerCase(),k=Object.keys(EMT).find(x=>raw.includes(x));
- const c=l.includes('legend')?'Legendary':l.includes('divine')?'Divine':l.includes('mystic')?'Mystical':l.includes('supreme')?'Supreme':(k?EMT[k]:'');
+ const c=l.includes('legend')?'Legendary':l.includes('divine')?'Divine':l.includes('mystic')?'Mystical':l.includes('supreme')?'Supreme':l.includes('cataphract')?'Cataphract':l.includes('cross verse')||l.includes('crossverse')?'CrossVerse':(k?EMT[k]:'');
  return{cls:c,text:raw.replace(EMO,'').trim()||c||'',emoji:(raw.match(EMO)||[]).join('')}}
 const when=t=>{try{return new Intl.DateTimeFormat('fa-IR',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Tehran'}).format(new Date(t*1000))}catch(e){return''}};
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));

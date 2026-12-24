@@ -30,6 +30,7 @@ DEFAULTS = {
     "multi_count": "1",     # groups worked in at the same time (main group included)
     "multi_groups": "",     # links of the extra ones, one per line
     "rotate_themed": "1",    # 1 = every new rotation group gets a random anime + character title and that character's picture
+    "pace": "1",             # the brain's speed profile: 0 = عادی, 1 = تند, 2 = حداکثر (see brain.py)
 }
 
 # Columns added after the first release; added to older databases on start.

@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from telethon import errors, events, functions, types, utils
 
 import archive
+import brain
 import cleanup
 import follow
 import gifts
@@ -57,11 +58,13 @@ DAILY_LIMIT = 25            # catches per account per day; it resets at 03:30 Te
 REJECT_GRACE = 1.5          # after the game answers our command with something else, wait this
                             # long for a possible success before calling it a rejection
 
-# Which spawns an account may catch. 'default': everything (the owner: only ⚜️/💮 and its wish-list).
+# Which spawns an account may catch. 'default': everything (the owner: only the rare tiers and its wish-list).
 # A catch mode is one word or a comma list of tiers/"ordinary", e.g. "divine,mystical,supreme".
-CATCH_MODES = {"default", "ordinary", "premium", "legendary", "mystical", "divine", "supreme", "none"}
-SPECIAL = ("divine", "mystical", "supreme")     # the owner always takes these first
-TIERS = ("legendary",) + SPECIAL                 # legendary has no text mark: only a premium emoji tells it
+CATCH_MODES = {"default", "ordinary", "premium", "legendary", "mystical", "divine", "supreme",
+               "cataphract", "crossverse", "none"}
+SPECIAL = ("divine", "mystical", "supreme", "cataphract", "crossverse")   # the owner always takes these first
+TIERS = ("legendary", "cataphract", "crossverse") + ("divine", "mystical", "supreme")   # legendary has no text
+# mark: only a premium emoji tells it; cataphract/crossverse are labelled on their premium emojis in Settings
 BULK_ACTIONS = {"mode", "mute", "unmute", "enable", "disable", "reconnect"}
 
 # ---- admin setup / watchdog
@@ -77,8 +80,8 @@ ONLY_LATEST = True          # the game lets only the newest character be caught:
                             # older one is dropped, so a /catch with the old name is never sent
 HEDGE_AFTER = 1.0           # seconds: when none of the asking accounts has an answer yet, one more asks too
                             # (how many ask at once is the "ask_parallel" setting)
-POLL_WAITING = 0.7          # the same while a /catch of ours is waiting for the game's answer
-POLL_EVERY = 1.5            # seconds: the owner also reads the new group messages; in a busy group this is
+POLL_WAITING = 0.45         # the same while a /catch of ours is waiting for the game's answer
+POLL_EVERY = 1.0            # seconds: the owner also reads the new group messages; in a busy group this is
                             # often faster than the live updates, and whichever comes first is used
 POLL_PAGES = 5              # up to 500 new messages are read per poll, so none is skipped
 # Only the owner receives Telegram's update stream; the others read replies when they wait for one.
@@ -1121,6 +1124,7 @@ class Engine:
         return self.flood.get(aid, 0) > time.time()
 
     def on_flood(self, aid, seconds):
+        brain.note_flood(seconds)               # the whole panel paces itself down a little
         self.flood[aid] = max(self.flood.get(aid, 0), time.time() + seconds + 1)   # never shortened
         minutes = int(self.db.settings().get("flood_slow_minutes") or 0)
         note = ""
@@ -1460,10 +1464,15 @@ class Engine:
                     self.newer.set()            # whoever still waits for an older spawn stops at once
                     self.newer = asyncio.Event()
                 self.note_media(message)
+                if tier == "ignore":            # labelled ignore in Settings: never chased, the game moved on
+                    asyncio.get_running_loop().call_soon(self.note_emoji, message)
+                    self.log(f"Character spawned (message {message.id}) 🚫 ignored emoji; not chased")
+                    return
                 self.queue.put_nowait((message.id, time.monotonic(), tier))     # first: nothing delays the catch
                 self.log(f"Character spawned (message {message.id})" + (" [found by polling]" if polled else "")
                          + {"legendary": " 🟡 legendary", "divine": " ⚜️ divine", "mystical": " 💮 mystical",
-                            "supreme": " ❓ supreme"}.get(tier, ""))
+                            "supreme": " ❓ supreme", "cataphract": " 🛡️ cataphract",
+                            "crossverse": " 🌀 crossverse"}.get(tier, ""))
                 asyncio.get_running_loop().call_soon(self.note_emoji, message)
                 self.feed_add("spawn", key=message.id, msg=message.id, tier=tier, text=" ".join(text.split())[:200])
         elif parsing.is_success(text):
@@ -1761,8 +1770,10 @@ class Engine:
 
     # ---------- premium (custom) emoji that mark special spawns ----------
     def load_emoji(self):
-        self.emoji_tier = {r["doc_id"]: r["tier"] for r in self.db.rows("SELECT doc_id,tier FROM emoji")
-                           if r["tier"] in TIERS}
+        # Real tiers steer the catch; 'ignore' wins over every text mark: that spawn is never chased.
+        self.emoji_tier = {r["doc_id"]: ("ignore" if r["tier"] == "ignore" else r["tier"])
+                           for r in self.db.rows("SELECT doc_id,tier FROM emoji")
+                           if r["tier"] in TIERS or r["tier"] == "ignore"}
 
     def note_emoji(self, message):
         """Remember every custom emoji of a spawn message; its picture is fetched in the background."""
@@ -1868,6 +1879,8 @@ class Engine:
     @staticmethod
     def accepts(acc, tier=""):
         """May this account catch a spawn of this tier ('' = ordinary)?"""
+        if tier == "ignore":
+            return False
         modes = set((acc.get("catch_mode") or "default").split(","))
         if "default" in modes:
             return (tier in SPECIAL) if acc["is_owner"] else True

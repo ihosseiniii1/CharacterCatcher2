@@ -19,11 +19,12 @@ from collections import Counter, deque
 
 from telethon import errors, types, utils
 
+import brain
 import archive
 import follow
 import parsing
 
-LEVELS = ("legendary", "divine", "mystical", "supreme")
+LEVELS = ("legendary", "divine", "mystical", "supreme", "cataphract", "crossverse")
 
 
 def _env(name, default, low, high):
@@ -490,7 +491,7 @@ async def one_by_one(engine, acc, batch, peer, reply_to, levels, ctx, todo, why)
         if bad >= MAX_STREAK:      # several refusals in a row: the problem is not one bad character
             return "stop"
         good = good or result == "ok"
-        await asyncio.sleep(random.uniform(*PAUSE))
+        await brain.nap(engine, *PAUSE)
     return "ok" if good else "fail"
 
 
@@ -513,7 +514,7 @@ async def gift_account(engine, acc, items, peer, reply_to, levels, ctx=None):
             streak += 1
         elif outcome == "ok":
             streak = 0
-        await asyncio.sleep(random.uniform(*PAUSE))
+        await brain.nap(engine, *PAUSE)
 
 
 async def run(engine, levels):
@@ -542,7 +543,7 @@ async def run(engine, levels):
                 engine.log(f"🎁 Archive sync failed ({type(e).__name__}: {e}); continuing with the current list")
 
         ctx = {"client": boss, "archive": None, "name": "?", "user": None, "edits": asyncio.Queue(),
-               "batch": BATCH}
+               "batch": brain.batch(engine, BATCH)}      # the brain widens the batch when Telegram is calm
         try:
             ctx["name"] = utils.get_display_name(await boss.get_entity(recipient)) or "?"
             ctx["user"] = await boss.get_input_entity(recipient)
@@ -566,7 +567,7 @@ async def run(engine, levels):
         stats.update(total=sum(len(i) for _, i in plan), state="Sending", batch=BATCH)
         engine.log(f"🎁 Gift run started for {", ".join(sorted(levels))}: {stats['total']} characters from "
                    f"{len(plan)} accounts ({min(PARALLEL, len(plan))} accounts at a time, {BATCH} per /cgift)")
-        gate, active = asyncio.Semaphore(PARALLEL), []
+        gate, active = asyncio.Semaphore(brain.parallel(engine, PARALLEL, 40)), []
         worker = asyncio.create_task(edit_worker(engine, ctx)) if ctx["archive"] else None
         if worker is None:
             ctx["edits"] = None
