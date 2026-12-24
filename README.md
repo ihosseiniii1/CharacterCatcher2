@@ -40,6 +40,9 @@ Pick one or more levels and press Start gifting. The panel makes a temporary gro
 ## Archive messages
 With Telegram Premium on the owner account every archive message is a rich message (picture + table); without it, a framed caption. Tools → "ظاهر پیام‌های آرشیو" edits the old messages (try one first). Needs Telethon 1.46+.
 
+## Bot archive (tables without Premium)
+Tools → "آرشیو جدولی با ربات". The owner creates a group "ARCHIVE" with the panel bot and account 338266658; the bot copies the whole archive oldest first and then follows it. Keep the panel's archive setting on the old group: it stays the source.
+
 ## Owner wish-list
 Settings → Owner wish-list: one legendary name per line. The owner asks the helper bot together with the other asking accounts. A listed name is caught by the owner; any other answer is sent by a normal account.
 

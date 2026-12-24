@@ -93,6 +93,8 @@ def build_rich(info, media, catcher=None, gifted=None):
     def value_text(value, who):
         if who == "id":
             return types.TextFixed(plain(value))
+        if who and isinstance(users.get(who), int):
+            return types.TextUrl(plain(value), f"tg://user?id={users[who]}", 0)
         if who and users.get(who):
             user = utils.get_input_user(users[who])
             linked.append(user)
@@ -133,6 +135,8 @@ def _walk(node):
         text, user = text + piece, user or found
     if isinstance(node, types.TextMentionName):
         user = node.user_id
+    elif isinstance(node, types.TextUrl) and node.url.startswith("tg://user?id="):
+        user = int(node.url.split("=", 1)[1])
     return text, user
 
 

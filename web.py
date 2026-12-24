@@ -208,6 +208,7 @@ def create_app(db, engine, loop):
                        imgkey=image_key(),
                        gift=dict(engine.gift_stats),
                        restyle=dict(engine.restyle_stats),
+                       botarchive=dict(engine.botarchive_stats),
                        perf=engine.perf_view(),
                        gifting=bool(engine.gift_task and not engine.gift_task.done()),
                        probe=engine.probe_view(),
@@ -625,6 +626,23 @@ def create_app(db, engine, loop):
             wait(engine.cancel_restyle())
         else:
             raise ValueError("unknown action")
+        return jsonify(ok=True)
+
+    @app.post("/api/botarchive/<action>")
+    def bot_archive_control(action):
+        if action not in ("start", "stop"):
+            raise ValueError("unknown action")
+
+        async def switch():
+            if action == "start":
+                engine.owner()
+                if not engine.db.settings()["archive_group"].strip():
+                    raise ValueError("No archive group is set")
+                engine.copy_fails.clear()
+            engine.db.set("bot_archive_on", "1" if action == "start" else "0")
+            engine.botarchive_stats["state"] = "Starting" if action == "start" else "Stopped"
+            engine.copy_now.set()
+        wait(switch())
         return jsonify(ok=True)
 
     @app.get("/api/group")

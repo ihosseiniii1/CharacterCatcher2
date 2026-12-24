@@ -490,6 +490,7 @@ async def amain() -> int:
     RT.bot = TelegramClient(str(BOT_SESSION), API_ID, API_HASH, proxy=RT.proxy)
     await RT.bot.start(bot_token=BOT_TOKEN)
     register_handlers(RT.bot)
+    RT.engine.bot = RT.bot
     log.info("Bot is ready")
     await RT.engine.init()
     await import_old_session()

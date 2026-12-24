@@ -242,6 +242,8 @@ async def note_gift(engine, ctx, acc, item):
         catcher, _ = await restyle.people(client, msg, engine.db)
         info["gifted"] = ctx["name"]
         await card.rewrite(client, target, msg, info, catcher, ctx.get("user"))
+        engine.copy_dirty.add(msg.id)       # the bot archive shows the change too
+        engine.copy_now.set()
         return
     engine.log(f"🎁 Archive message {item['name'] or '?'} (ID {item['char_id']}) not found; not edited")
 

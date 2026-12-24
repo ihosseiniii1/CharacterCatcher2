@@ -17,6 +17,8 @@ async def protected_ids(engine, aid):
     cfg = db.settings()
     keep = set(SERVICE_IDS)
     keep.add(int(cfg["group_id"]))
+    if cfg.get("bot_archive"):
+        keep.add(int("-100" + cfg["bot_archive"].split(":")[0]))
     me = await client.get_me()
     keep.add(me.id)
     bots = [b for b in (cfg["helper_bot"], cfg["backup_bot"]) if b]

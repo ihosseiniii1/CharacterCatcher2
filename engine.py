@@ -17,6 +17,7 @@ import archive
 import brain
 import cleanup
 import follow
+import botarchive
 import gifts
 import restyle
 import joins
@@ -163,6 +164,10 @@ class Engine:
         self.gift_task = None        # /cgift job: gives characters away, one account at a time
         self.gift_stats = {}
         self.restyle_task = None
+        self.bot = None                     # the panel's control bot (set by app.py)
+        self.botarchive_stats = {}
+        self.copy_now = asyncio.Event()     # set = the bot archive looks at once (see botarchive.py)
+        self.copy_dirty, self.copy_fails = set(), {}
         self.restyle_stats = {}
         self.mirror_lock = asyncio.Lock()   # one archive comparison at a time (see mirror.py)
         self.mirror_now = asyncio.Event()   # set = compare with the archive without waiting
@@ -224,7 +229,8 @@ class Engine:
         if not self.watch:
             self.watch = asyncio.create_task(self.watchdog())
         if not self.side_tasks:
-            self.side_tasks = [asyncio.create_task(profiles.loop(self)), asyncio.create_task(mirror.loop(self))]
+            self.side_tasks = [asyncio.create_task(profiles.loop(self)), asyncio.create_task(mirror.loop(self)),
+                               asyncio.create_task(botarchive.loop(self))]
 
     def log(self, msg):
         self.logs.append(f"{tz.stamp()}  {msg}")
