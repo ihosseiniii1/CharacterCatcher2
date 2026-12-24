@@ -10,7 +10,7 @@ Catch Panel - multi-account Telegram panel
     OWNER_ID=123456789      (numeric ID of the only owner)
 
 The OWNER_ID account must be logged in first; the panel stays locked until then.
-Optional: PUBLIC_HOST, PORT, PROXY=on, SESSION_KEY (encrypts the stored sessions)
+Optional: PUBLIC_HOST, PORT (8080), DATA_DIR, PROXY=on, SESSION_KEY (encrypts the stored sessions)
 
 Accounts are logged in from the Telegram bot (inline number keypad).
 Everything else is managed in the web panel; the bot's "Web panel" button gives the link.
@@ -47,6 +47,7 @@ except ImportError:
     print("ERROR: telethon is not installed:  pip install -r requirements.txt", file=sys.stderr)
     sys.exit(1)
 
+import host
 import tz
 from db import DB
 from engine import Engine, OwnerRequired
@@ -62,8 +63,6 @@ log = logging.getLogger("catch")
 # ===========================================================================
 # SETTINGS
 # ===========================================================================
-PUBLIC_HOST = os.getenv("PUBLIC_HOST", "51.75.118.151")
-DEFAULT_PORT = 20176
 PROXY_HOST, PROXY_PORT, PROXY_TYPE = "127.0.0.1", 10808, "socks5"
 
 # Each account keeps one device profile for its whole life (index stored in the database), so the
@@ -91,8 +90,8 @@ _owner = (os.environ.get("OWNER_ID") or "").strip()
 OWNER_ID = int(_owner) if _owner.isdigit() else 0
 
 BASE_DIR = Path(__file__).resolve().parent
-DATA_DIR = BASE_DIR / "data"
-DATA_DIR.mkdir(exist_ok=True)
+DATA_DIR = Path(host.DATA_DIR)
+DATA_DIR.mkdir(parents=True, exist_ok=True)
 BOT_SESSION = DATA_DIR / "bot.session"
 OLD_SESSION = DATA_DIR / "session.txt"     # account saved by the previous version
 
@@ -122,15 +121,6 @@ def web_token(new: bool = False) -> str:
         token = secrets.token_urlsafe(32)
         RT.db.set("web_token", token)
     return token
-
-
-def web_port() -> int:
-    return int(os.getenv("PORT") or os.getenv("SERVER_PORT") or DEFAULT_PORT)
-
-
-def web_url() -> str:
-    scheme = "https" if os.getenv("SSL_CERT") else "http"
-    return f"{scheme}://{PUBLIC_HOST}:{web_port()}"
 
 
 def esc(s: Any) -> str:
@@ -374,8 +364,11 @@ async def route_cb(event, data: str) -> Optional[str]:
         _STATE.pop(uid, None)
         token = web_token(new=data == "newlink")
         # The token sits after '#', so it is not part of the requested URL.
-        await edit(event, head("🌐 Web panel") + f"<code>{esc(web_url())}/#t={token}</code>\n\n"
-                   "🔒 Do not share this link: it gives full control of the panel.", MENU)
+        url = await asyncio.to_thread(host.web_url)      # may ask an outside service for the IP
+        link = (f"<code>{esc(url)}/#t={token}</code>\n\n🔒 Do not share this link: it gives full control of the panel."
+                if url else "⚠️ No public address found. On Railway: Settings → Networking → Generate Domain "
+                            "(port 8080), then redeploy.")
+        await edit(event, head("🌐 Web panel") + link, MENU)
         return "New link created" if data == "newlink" else None
     st = _STATE.pop(uid, None)
     await drop_pending(uid)
@@ -488,8 +481,11 @@ async def amain() -> int:
         log.info("cryptg is not installed (pip install -r requirements-optional.txt): faster Telegram crypto")
     RT.engine = Engine(RT.db, make_user_client, OWNER_ID)
     web_token()
-    serve(RT.db, RT.engine, loop, web_port())      # fails loudly if the port is busy
-    log.info(f"Web panel: {web_url()}  (get the login link from the bot)")
+    serve(RT.db, RT.engine, loop, host.port())      # fails loudly if the port is busy
+    url = await asyncio.to_thread(host.web_url)
+    log.info(f"Web panel on port {host.port()}: {url or 'no public address yet'}  (get the login link from the bot)")
+    if host.ON_RAILWAY and not os.getenv("RAILWAY_VOLUME_MOUNT_PATH"):
+        log.warning("No Railway volume: accounts and history are DELETED on every deploy. Add a volume.")
 
     RT.bot = TelegramClient(str(BOT_SESSION), API_ID, API_HASH, proxy=RT.proxy)
     await RT.bot.start(bot_token=BOT_TOKEN)

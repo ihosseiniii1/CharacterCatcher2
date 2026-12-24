@@ -19,6 +19,7 @@ import backup
 import codes
 import extra_groups
 import gifts
+import host
 import joins
 import market
 import media
@@ -26,6 +27,7 @@ import renew
 import viewpage
 from db import DEFAULTS
 from walls import WallStore
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 SMALL_BODY = 16 * 1024          # every request except a background upload
@@ -53,8 +55,10 @@ def group_id(raw):
 def create_app(db, engine, loop):
     app = Flask(__name__)
     app.config.update(MAX_CONTENT_LENGTH=RESTORE_BODY)     # the real cap per route is checked in guard()
-    wall_store = WallStore(os.getenv("WALLS_DIR") or os.path.join(BASE_DIR, "data", "walls"))
+    wall_store = WallStore(os.getenv("WALLS_DIR") or os.path.join(host.DATA_DIR, "walls"))
     attempts = {}
+    if host.ON_RAILWAY:     # behind Railway's proxy: count failed logins per visitor, not per proxy
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1)
     heavy = {"at": 0.0, "val": None}     # totals that need a full-table scan: refreshed every few seconds only
 
     def wait(coro, timeout=300):

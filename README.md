@@ -1,4 +1,14 @@
-# Catch Panel — setup on Katabump
+# Catch Panel
+
+## Setup on Railway
+1. Upload the files to a **private** GitHub repository (never `.env` or `data/`) and create a Railway service from it.
+2. Variables: `BOT_TOKEN`, `API_ID`, `API_HASH`, `OWNER_ID`, `PORT=8080`; recommended: `SESSION_KEY`.
+3. Add a **Volume** to the service (mount path `/data`). It is used automatically; without it every deploy deletes the accounts.
+4. Settings → Networking → **Generate Domain**, port `8080`. Redeploy; the bot's "Web panel" button then gives the https link.
+5. Keep one replica and turn off "Serverless" (app sleeping). Never run the same accounts on two servers at once.
+
+## Setup on Katabump
+The port is 8080 unless `PORT` / `SERVER_PORT` is set; the public IP is detected (override: `PUBLIC_HOST`).
 
 1. Upload all files (entry point: `app.py`).
 2. Create `.env` from `.env.example`: `BOT_TOKEN`, `API_ID`, `API_HASH`, `OWNER_ID` (all required). Optional: `SESSION_KEY` (encrypts sessions; back it up).

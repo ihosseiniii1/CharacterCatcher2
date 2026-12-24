@@ -12,12 +12,13 @@ import time
 from telethon import types
 
 import archive
+import host
 import parsing
 
 EVERY = 600         # seconds between two comparisons
 FIRST = 60          # the first one this long after the program starts
 YOUNG = 600         # catches newer than this may still be on their way to the archive
-REMOVED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "removed_history.jsonl")
+REMOVED = os.path.join(host.DATA_DIR, "removed_history.jsonl")
 
 
 def key_of(char_id, name):
