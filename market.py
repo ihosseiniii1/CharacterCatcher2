@@ -86,22 +86,71 @@ async def joined_chat(client, code, result):
     return info.chat
 
 
+async def add_directly(maker, joiner, channel, chat_id):
+    """Add the account without a link. -> the group as the joiner sees it, or None."""
+    try:
+        me = await joiner.get_me()
+        if not me.username:
+            return None
+        await maker(functions.channels.InviteToChannelRequest(channel, [await maker.get_input_entity(me.username)]))
+        for _ in range(3):
+            await asyncio.sleep(1)
+            for dialog in await joiner.get_dialogs(limit=20):
+                if getattr(dialog.entity, "id", None) == chat_id:
+                    return dialog.entity
+    except errors.FloodWaitError:
+        raise
+    except (ValueError, errors.RPCError):
+        pass    # privacy settings or a restricted account: try a new group
+    return None
+
+
+async def make_group(engine, job, client, other):
+    """A temporary group holding both accounts and the game bot.
+    -> (maker's client, maker's input channel, {client: that account's view of the group})
+    The source makes it twice at most, then the destination tries (in case the source's links are refused)."""
+    failure = None
+    for attempt, (maker, joiner) in enumerate(((client, other), (client, other), (other, client)), 1):
+        job["state"] = f"ساخت گروه موقت (تلاش {attempt})"
+        bot = await maker.get_input_entity(await bot_username(engine, maker))
+        made = await maker(functions.channels.CreateChannelRequest(
+            title=f"BM {random.randint(1000, 9999)}", about="temporary", megagroup=True))
+        chat = made.chats[0]
+        channel = utils.get_input_channel(chat)
+        ok = False
+        try:
+            await maker(functions.channels.InviteToChannelRequest(channel, [bot]))
+            link = (await maker(functions.messages.ExportChatInviteRequest(utils.get_input_peer(chat)))).link
+            code = link.rsplit("/", 1)[-1].lstrip("+")
+            await asyncio.sleep(2)      # a link of a brand new group may not be accepted at once
+            try:
+                joined = await joiner(functions.messages.ImportChatInviteRequest(code))
+                seen = await joined_chat(joiner, code, joined)
+            except (errors.InviteHashExpiredError, errors.InviteHashInvalidError) as e:
+                failure = e
+                engine.log(f"🕶 لینک گروه موقت پذیرفته نشد (تلاش {attempt}: {type(e).__name__})")
+                seen = await add_directly(maker, joiner, channel, chat.id)
+            if seen is not None:
+                ok = True
+                return maker, channel, {maker: chat, joiner: seen}
+        finally:
+            if not ok:
+                try:
+                    await maker(functions.channels.DeleteChannelRequest(channel))
+                except Exception as e:
+                    engine.log(f"🕶 گروه موقت حذف نشد ({type(e).__name__})")
+        await asyncio.sleep(3)
+    raise failure
+
+
 async def run(engine, acc, dst, ids):
-    job, client, channel, keep = engine.market, None, None, False
+    job, maker, channel, keep = engine.market, None, None, False
     try:
         client = await online(engine, acc["id"])
         other = await online(engine, dst["id"])
-        bot = await client.get_input_entity(await bot_username(engine, client))
-        job["state"] = "ساخت گروه موقت"
-        made = await client(functions.channels.CreateChannelRequest(
-            title=f"BM {random.randint(1000, 9999)}", about="temporary", megagroup=True))
-        channel = utils.get_input_channel(made.chats[0])
-        peer = utils.get_input_peer(made.chats[0])
-        await client(functions.channels.InviteToChannelRequest(channel, [bot]))
-        link = (await client(functions.messages.ExportChatInviteRequest(peer))).link
-        code = link.rsplit("/", 1)[-1].lstrip("+")
-        joined = await other(functions.messages.ImportChatInviteRequest(code))
-        anchor = await other.send_message(utils.get_input_peer(await joined_chat(other, code, joined)), "🎁")
+        maker, channel, views = await make_group(engine, job, client, other)
+        peer = utils.get_input_peer(views[client])
+        anchor = await other.send_message(utils.get_input_peer(views[other]), "🎁")
         await asyncio.sleep(2)
         for n, cid in enumerate(ids):
             rows = engine.db.rows("SELECT id,name,char_id,rarity,anime FROM history WHERE account_id=? AND char_id=? "
@@ -132,7 +181,7 @@ async def run(engine, acc, dst, ids):
             engine.log(f"🕶 {job['error']}")
         if channel is not None and not keep:
             try:
-                await client(functions.channels.DeleteChannelRequest(channel))
+                await maker(functions.channels.DeleteChannelRequest(channel))
             except Exception as e:
                 job["error"] = (job["error"] + f" | گروه حذف نشد ({type(e).__name__})").strip(" |")
 

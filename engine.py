@@ -190,6 +190,7 @@ class Engine:
         self.archive_seen = None     # when the archive was seen stopped by a FloodWait
         self.done = collections.deque(maxlen=500)   # success messages already handled by the live handler
         self.helpers = {}            # account id -> ready helper-bot peer
+        self.backups = {}            # account id -> ready backup-bot peer
         self.helper_locks = collections.defaultdict(asyncio.Lock)
         self.fwd_locks = collections.defaultdict(asyncio.Lock)   # one question at a time per account's helper chat
         self.first_names = {}
@@ -374,6 +375,7 @@ class Engine:
         client = self.clients.pop(aid, None)
         self.peers.pop(aid, None)
         self.helpers.pop(aid, None)
+        self.backups.pop(aid, None)
         self.first_names.pop(aid, None)
         self.down.discard(aid)
         self.supreme.forget(aid)
@@ -1016,6 +1018,7 @@ class Engine:
                 raise ValueError("The game bot ID does not belong to a bot")
             self.game_id = game.id
             self.helpers.clear()
+            self.backups.clear()
             self.cool.clear()
             self.streak.clear()
             self.restore_limits()
@@ -1327,6 +1330,7 @@ class Engine:
                 return False
             if needed:
                 await self.join_required(aid, needed)
+                await self.press_joined(reply)
                 reply = await self.start_helper(aid, peer)
                 continue
             if joins.is_language_menu(reply):
@@ -1334,6 +1338,28 @@ class Engine:
             return True
         self.log(f"{self.db.account(aid)['name']}: could not join, the helper bot still asks to join")
         return False
+
+    async def press_joined(self, message):
+        """Some bots only unlock after their "Joined" button is pressed."""
+        if not any("joined" in t.casefold() for t in joins.button_texts(message)):
+            return
+        try:
+            await asyncio.wait_for(
+                message.click(filter=lambda b: "joined" in (b.text or "").casefold()), CLICK_WAIT)
+        except (asyncio.TimeoutError, errors.BotResponseTimeoutError):
+            pass
+
+    async def backup_peer(self, aid):
+        async with self.helper_locks[aid]:
+            if aid not in self.backups:
+                bot = self.db.settings()["backup_bot"].lower()
+                peer = await self.clients[aid].get_input_entity(bot)
+                if not self.db.rows("SELECT 1 FROM helper_ready WHERE account_id=? AND bot=?", (aid, bot)):
+                    if not await self.onboard(aid, peer):
+                        return peer
+                    self.db.run("INSERT OR IGNORE INTO helper_ready VALUES(?,?)", (aid, bot))
+                self.backups[aid] = peer
+            return self.backups[aid]
 
     async def helper_peer(self, aid):
         async with self.helper_locks[aid]:     # warm-up and a catch must not both onboard
@@ -1364,6 +1390,8 @@ class Engine:
             async with gate:
                 try:
                     await self.helper_peer(aid)
+                    if self.db.settings()["backup_bot"].strip():
+                        await self.backup_peer(aid)     # joins its chats before the first catch
                 except errors.FloodWaitError as e:
                     self.on_flood(aid, e.seconds)
                 except Exception as e:
@@ -1375,7 +1403,7 @@ class Engine:
     def required(self, msg):
         cfg = self.db.settings()
         return joins.required_joins(msg.raw_text, joins.button_urls(msg),
-                                    (cfg["helper_bot"], cfg["game_bot"]))
+                                    (cfg["helper_bot"], cfg["backup_bot"], cfg["game_bot"]))
 
     async def join_required(self, aid, needed):
         """Join what the helper bot demands and remember it for cleanup."""
@@ -2326,11 +2354,24 @@ class Engine:
     async def ask_helper(self, aid, spawn_id, chat=None):
         """chat: marked id of another group (Supreme in extra groups); None = the main group."""
         helper = await self.helper_peer(aid)
-        for _ in range(3):
-            kind, value = await self.forward_once(aid, helper, spawn_id, chat)
+        backup = False
+        for _ in range(6):
+            try:
+                kind, value = await self.forward_once(aid, helper, spawn_id, chat)
+            except asyncio.TimeoutError:
+                if not backup:
+                    raise
+                return None     # the backup bot gave no usable answer: not the account's fault
+            if kind == "unknown":
+                if backup or not self.db.settings()["backup_bot"].strip():
+                    return None
+                self.log("The helper bot does not know this character; asking the backup bot")
+                helper, backup = await self.backup_peer(aid), True
+                continue
             if kind == "command":
                 self.streak.pop(aid, None)      # the helper answered: the account is fine
-                self.mark_ready(aid, helper)    # it works: never send /start again
+                if not backup:
+                    self.mark_ready(aid, helper)    # it works: never send /start again
                 if not self.last_cmd or spawn_id >= self.last_cmd[0]:   # a late answer is not "the last"
                     self.last_cmd = (spawn_id, value)
                 return value
@@ -2372,6 +2413,8 @@ class Engine:
                 self.log_no_link(aid, msg)
             if joins.is_language_menu(msg):
                 return "language", msg
+            if "recognize this character" in parsing.normalize(msg.raw_text):
+                return "unknown", None
             return None
 
         # Edits count too: some bots first send a placeholder and then edit it into the answer.

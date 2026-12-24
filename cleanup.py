@@ -19,7 +19,8 @@ async def protected_ids(engine, aid):
     keep.add(int(cfg["group_id"]))
     me = await client.get_me()
     keep.add(me.id)
-    for bot in (cfg["game_bot"], cfg["helper_bot"]):
+    bots = [b for b in (cfg["helper_bot"], cfg["backup_bot"]) if b]
+    for bot in [cfg["game_bot"], *bots]:
         keep.add(await joins.lookup(client, ("user", bot)))
     keep.update(r["peer_id"] for r in db.rows("SELECT peer_id FROM protected WHERE account_id=?", (aid,)))
     refs = []
@@ -29,12 +30,13 @@ async def protected_ids(engine, aid):
             raise ValueError(f"Invalid entry in the keep list: {line}")
         refs.append(ref)
     # Chats the helper bot has demanded before, even if they were joined by hand.
-    async for msg in client.iter_messages(cfg["helper_bot"], limit=100):
-        # Ad steps are skipped: their old links expire and would block the cleanup. What the panel joined
-        # for them is already in the "protected" table.
-        if not msg.out and not joins.is_ad_step(msg.raw_text):
-            refs += joins.required_joins(msg.raw_text, joins.button_urls(msg),
-                                         (cfg["helper_bot"], cfg["game_bot"]))
+    for bot in bots:
+        async for msg in client.iter_messages(bot, limit=100):
+            # Ad steps are skipped: their old links expire and would block the cleanup. What the panel joined
+            # for them is already in the "protected" table.
+            if not msg.out and not joins.is_ad_step(msg.raw_text):
+                refs += joins.required_joins(msg.raw_text, joins.button_urls(msg),
+                                             (*bots, cfg["game_bot"]))
     for ref in dict.fromkeys(refs):
         try:
             peer = await joins.lookup(client, ref)

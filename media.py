@@ -89,7 +89,14 @@ async def open_stream(engine, char_id, size):
                 raise
             except Exception:
                 raise Missing("the archive group is unreachable") from None
-        async for msg in client.iter_messages(target, search=str(char_id), limit=200):
+        async def candidates():
+            async for found in client.iter_messages(target, search=str(char_id), limit=200):
+                yield found
+            # Telegram's search can lag behind: also look at the newest messages directly.
+            async for found in client.iter_messages(target, limit=100):
+                yield found
+
+        async for msg in candidates():
             if parsing.parse_details(msg.raw_text or "")["char_id"] != str(char_id):
                 continue
             media = msg.photo or msg.document

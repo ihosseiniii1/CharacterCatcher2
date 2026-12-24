@@ -13,6 +13,7 @@ DEFAULTS = {
     "group_id": "",
     "game_bot": "Character_Catcher_Bot",
     "helper_bot": "zswaifu_cheat_bot",
+    "backup_bot": "Sik_waifu_bot",   # asked when the helper bot does not know the character; empty = off
     "keep_list": "",
     "archive_group": "https://t.me/+58MGTaE5c5k2MzA0",   # CCT ARCHIVE: every caught character is sent here; empty = off
     "gift_link": "https://t.me/c/5662588195/84648",       # /cgift is sent as a reply to this message

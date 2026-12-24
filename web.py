@@ -229,7 +229,7 @@ def create_app(db, engine, loop):
                 low, high = LIMITS[key]
                 if not (value.isdigit() and low <= int(value) <= high):
                     raise ValueError(f"Value of {key} must be between {low} and {high}")
-            if key.endswith("_bot"):
+            if key.endswith("_bot") and (value or key != "backup_bot"):
                 data[key] = value = value.lstrip("@")
                 if not (5 <= len(value) <= 32 and value.replace("_", "").isalnum() and value.isascii()):
                     raise ValueError("Invalid bot username")
@@ -263,6 +263,8 @@ def create_app(db, engine, loop):
             db.set(key, value)
         if "helper_bot" in changed:
             engine.helpers.clear()
+        if "backup_bot" in changed:
+            engine.backups.clear()
         if changed & {"supreme_enabled", "supreme_groups"} and not restart:
             wait(call(engine.supreme.resync))       # joins the new groups in the background
         if changed & {"multi_count", "multi_groups"} and not restart:
