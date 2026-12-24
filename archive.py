@@ -3,8 +3,10 @@ is sent to a separate group. Old messages of the game group are sent once; new o
 import asyncio
 import re
 import time
+import weakref
 
 from telethon import errors, types, utils
+from telethon.tl import functions
 
 import card
 import joins
@@ -38,17 +40,33 @@ def greeted_name(text):
     return ""
 
 
+_targets = weakref.WeakKeyDictionary()      # client -> {archive setting: input peer}
+
+
 async def resolve_target(client, raw):
-    """The archive group as an input peer; the owner joins it if needed."""
+    """The archive group as an input peer. An invite link is only *checked* first: a member gets the group
+    straight from that, and joining (which Telegram rate-limits hard) happens only for a non-member.
+    The answer is remembered for as long as the client lives."""
+    known = _targets.get(client, {}).get(raw)
+    if known is not None:
+        return known
     ref = joins.parse_ref(raw)
     if not ref:
         raise ValueError("Invalid archive group ID")
+    peer = None
     if ref[0] == "id":
-        return await client.get_input_entity(ref[1])
-    peer_id = await joins.join(client, ref)
-    if not peer_id:
-        raise ValueError("The archive ID is not a group or channel")
-    return await client.get_input_entity(peer_id)
+        peer = await client.get_input_entity(ref[1])
+    elif ref[0] == "invite":
+        info = await client(functions.messages.CheckChatInviteRequest(ref[1]))
+        if isinstance(info, types.ChatInviteAlready):
+            peer = utils.get_input_peer(info.chat)
+    if peer is None:
+        peer_id = await joins.join(client, ref)
+        if not peer_id:
+            raise ValueError("The archive ID is not a group or channel")
+        peer = await client.get_input_entity(peer_id)
+    _targets.setdefault(client, {})[raw] = peer
+    return peer
 
 
 async def find_source(engine, client, group, message):

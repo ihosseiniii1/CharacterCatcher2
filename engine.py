@@ -1102,6 +1102,8 @@ class Engine:
         """Give the characters of one or more rarity levels away, one account and one character at a time."""
         if self.gift_task and not self.gift_task.done():
             raise ValueError("Gifting is already running")
+        if self.restyle_task and not self.restyle_task.done():
+            raise ValueError("The archive restyle is running; stop it or wait for it to finish")
         if getattr(self, "market_task", None) and not self.market_task.done():
             raise ValueError("A black market transfer is running")
         if isinstance(levels, str):

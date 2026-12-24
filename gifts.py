@@ -239,7 +239,7 @@ async def note_gift(engine, ctx, acc, item):
         info = card.info_of(msg)
         if info["gifted"] is not None or card.mentions_of(msg)["catcher"] != acc["tg_id"]:
             continue    # already handed on once, or someone else's catch
-        catcher, _ = await restyle.people(client, msg)
+        catcher, _ = await restyle.people(client, msg, engine.db)
         info["gifted"] = ctx["name"]
         await card.rewrite(client, target, msg, info, catcher, ctx.get("user"))
         return
@@ -351,7 +351,7 @@ def is_busy(text):
 async def confirm_until_done(engine, client, peer, queue, overview, test, ids, after_id, who):
     """Press Confirm again and again until the receipt is seen. It only gives up (GiftUnsure) when the
     deal no longer has a Confirm button (or was deleted) and still no receipt can be found."""
-    current, presses, gone, click = overview, 0, 0, None
+    current, presses, gone, click, said = overview, 0, 0, None, set()
     try:
         while True:
             if click is not None and click.done() and not click.cancelled():
@@ -359,6 +359,10 @@ async def confirm_until_done(engine, client, peer, queue, overview, test, ids, a
                 if isinstance(error, errors.FloodWaitError):
                     engine.log(f"🎁 {who}: FloodWait {error.seconds}s on Confirm; waiting, then pressing again")
                     await asyncio.sleep(error.seconds + 1)
+                answer = None if error else getattr(click.result(), "message", None)
+                if answer and answer not in said:
+                    said.add(answer)
+                    engine.log(f"🎁 {who}: the bot answered Confirm with: {short(answer)}")
                 click = None
             if has_button(current, "confirm"):
                 gone = 0

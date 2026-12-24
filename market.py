@@ -107,6 +107,8 @@ async def start(engine, data):
         raise ValueError("یک انتقال در حال انجام است")
     if engine.gift_task and not engine.gift_task.done():
         raise ValueError("گیفت گروهی در حال اجراست؛ اول آن را متوقف کنید")
+    if engine.restyle_task and not engine.restyle_task.done():
+        raise ValueError("ظاهر آرشیو در حال تغییر است؛ صبر کنید یا آن را متوقف کنید")
     plan, missing = resolve_plan(engine, data or {})
     if missing:
         raise ValueError("این کاراکترها الان در هیچ اکانتی موجود نیستند (یا قبلاً گیفت شده‌اند): "

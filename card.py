@@ -4,6 +4,7 @@ With Telegram Premium on the owner account it is a rich message: the picture and
 Without Premium (Telegram refuses rich messages then) it is a framed caption with the same lines.
 Both are read back through text_of / catcher_of / media_of, so the rest of the panel does not care
 which style (old or new) a message has."""
+import asyncio
 import weakref
 
 from telethon import errors, types, utils
@@ -205,14 +206,16 @@ async def find(client, target, char_id):
         if info_of(msg)["char_id"] == char_id:
             done.add(msg.id)
             yield msg
-    entry = _index.setdefault(utils.get_peer_id(target), [0, {}])
-    newest = entry[0]
-    async for msg in client.iter_messages(target, min_id=newest, wait_time=0):
-        newest = max(newest, msg.id)
-        cid = info_of(msg)["char_id"]
-        if cid:
-            entry[1].setdefault(cid, set()).add(msg.id)
-    entry[0] = newest
+    chat = utils.get_peer_id(target)
+    entry = _index.setdefault(chat, [0, {}, asyncio.Lock()])
+    async with entry[2]:            # one reader at a time; the others then only read what is new
+        newest = entry[0]
+        async for msg in client.iter_messages(target, min_id=newest, wait_time=0):
+            newest = max(newest, msg.id)
+            cid = info_of(msg)["char_id"]
+            if cid:
+                entry[1].setdefault(cid, set()).add(msg.id)
+        entry[0] = newest
     ids = sorted(entry[1].get(char_id, set()) - done, reverse=True)
     if ids:
         for msg in await client.get_messages(target, ids=ids):

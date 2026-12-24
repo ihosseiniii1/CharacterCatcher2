@@ -16,12 +16,21 @@ PAUSE = 3.5
 BACKUP = os.path.join(host.DATA_DIR, "restyle_backup.jsonl")
 
 
-async def people(client, message):
+async def people(client, message, db):
     """-> (catcher, gifted) as input users. Raises ValueError when a linked profile cannot be resolved:
     editing then would lose the link the panel uses to know whose character it is."""
     out = []
     for user in card.mentions_of(message).values():
-        out.append(await client.get_input_entity(user) if user else None)
+        if not user:
+            out.append(None)
+            continue
+        try:
+            out.append(await client.get_input_entity(user))
+        except ValueError:
+            row = db.rows("SELECT username FROM accounts WHERE tg_id=?", (user,))
+            if not row or not row[0]["username"]:
+                raise
+            out.append(await client.get_input_entity(row[0]["username"]))
     return out
 
 
@@ -39,10 +48,10 @@ def backup(message):
                             "mentions": card.mentions_of(message)}, ensure_ascii=False) + "\n")
 
 
-async def convert(client, target, message):
+async def convert(client, target, message, db):
     """One message. -> 'table' | 'caption'. Raises RuntimeError when the result lost something."""
     info = card.info_of(message)
-    catcher, gifted = await people(client, message)
+    catcher, gifted = await people(client, message, db)
     had_media = card.media_of(message) is not None
     backup(message)
     style = await card.rewrite(client, target, message, info, catcher, gifted)
@@ -73,7 +82,7 @@ async def run(engine, only_one):
                     continue
                 for attempt in (1, 2):
                     try:
-                        style = await convert(client, target, message)
+                        style = await convert(client, target, message, engine.db)
                         stats["done"] += 1
                         stats["style"] = style
                     except errors.FloodWaitError as e:
