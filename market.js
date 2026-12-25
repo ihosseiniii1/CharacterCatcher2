@@ -101,10 +101,12 @@ const PC=new Map(),M={st:null,at:0,src:0,items:[],sel:new Map(),q:'',lim:120,y:0
 let list=[];
 const selOf=a=>M.sel.get(a)||new Set();
 const totalSel=()=>{let n=0;M.sel.forEach(s=>n+=s.size);return n};
+/* the server's answer is kept in this browser; without a connection the kept one is shown */
+const saved=(key,req)=>req.then(d=>{CP.metaPut(key,d);return d},async e=>{if(e.net){const d=await CP.metaGet(key);if(d)return d}throw e});
 function getProfile(id,force){const c=PC.get(id);
   if(c&&!force){if(c.p)return c.p;if(Date.now()-c.at<20000)return Promise.resolve(c.d)}
   if(PC.size>60)PC.delete(PC.keys().next().value);
-  const p=api('/api/char/'+encodeURIComponent(id)+'/profile').then(d=>{PC.set(id,{at:Date.now(),d});return d},e=>{PC.delete(id);throw e});
+  const p=saved('prof:'+id,api('/api/char/'+encodeURIComponent(id)+'/profile')).then(d=>{PC.set(id,{at:Date.now(),d});return d},e=>{PC.delete(id);throw e});
   PC.set(id,{at:0,p});return p}
 function getMarket(force){if(!force&&M.st&&Date.now()-M.at<4000)return Promise.resolve(M.st);
   return api('/api/market').then(m=>{M.st=m;M.at=Date.now();return m},()=>M.st)}
@@ -174,7 +176,7 @@ async function pfArt(L){const id=L.s.cid||L.s.id,art=R(L,'art'),alive=()=>L.el.i
     if(!alive())return;const old=$$('img',art);art.insertBefore(im,art.firstChild);art.classList.add('done');setTimeout(()=>old.forEach(o=>o.remove()),450)}
   catch(e){if(alive())art.classList.add('done')}}
 async function pfLoad(L,force){const id=L.s.id,n=++L.s.n;L.s.err='';
-  try{const [d]=await Promise.all([L.s.name?api('/api/name/'+encodeURIComponent(id)+'/profile'):getProfile(id,force),getMarket()]);if(!L.el.isConnected||L.s.n!==n)return;
+  try{const [d]=await Promise.all([L.s.name?saved('nprof:'+id,api('/api/name/'+encodeURIComponent(id)+'/profile')):getProfile(id,force),getMarket()]);if(!L.el.isConnected||L.s.n!==n)return;
     L.s.d=d;L.s.cid=L.s.name?((d.related&&d.related[0]&&d.related[0].char_id)||''):'';   // the cover picture of the whole character; one catch must only ever act on its own ID
     if(!L.s.name)remember([{char_id:id,name:d.name,rarity:d.rarity,anime:d.anime,n:d.catches}]);
     else remember([...(d.related||[]),...(d.anime_related||[])]);
@@ -209,7 +211,11 @@ async function anMount(L){const slug=String(CP.arg);
   L.s={name:slug,items:[],rar:'',lim:120,edit:false,pick:[]};
   L.el.innerHTML='<div class="xh"><div data-r="top"><div class="xfan">'+sk(110,150,20)+'</div><h1 class="xc0">'+esc(slug.replace(/-/g,' '))+'</h1></div><div class="cgrid" data-r="grid" style="margin-top:18px">'+skGrid()+'</div><div class="xmore" data-r="more"></div></div><div data-r="dock"></div>';
   setTopInfo(L,'انیمه','');
-  try{const r=await api('/api/anime/characters?name='+encodeURIComponent(slug));if(!L.el.isConnected)return;
+  try{let r;
+    try{r=await api('/api/anime/characters?name='+encodeURIComponent(slug));CP.charsSave(r.name||slug,r.characters)}
+    catch(e){if(!e.net)throw e;const m=await CP.charsSaved(slug);
+      if(!m||!m.list)throw new Error('آفلاین هستی و این انیمه هنوز در مرورگر ذخیره نشده');r={name:m.name,characters:m.list}}
+    if(!L.el.isConnected)return;
     L.s.name=r.name||slug;remember(r.characters.map(c=>({...c,anime:L.s.name})));L.s.items=r.characters.filter(c=>c.char_id);anTop(L);anGrid(L,true)}
   catch(e){if(!L.el.isConnected)return;R(L,'grid').innerHTML='<div class="note bad" style="grid-column:1/-1">'+esc(e.message||'خطا')+'</div>';fail(e)}}
 const anExtra=L=>'<button class="btn sm" data-x="fanedit">'+ic('image')+(L.s.edit?'پایان انتخاب':'انتخاب عکس‌های بالا')+'</button><button class="btn sm" data-x="bulk">'+ic('album')+'انتخاب و دانلود گروهی</button>';
@@ -260,7 +266,7 @@ function mkJob(L){const m=M.st,j=(m&&m.job)||{},box=R(L,'job');if(!box)return;co
   if(on){const q=k=>$('[data-j='+k+']',box);q('state').textContent=j.state;q('src').textContent=j.source||'';q('count').textContent=fa(j.done||0)+' / '+fa(j.total||0);
     q('bar').style.width=(j.total?Math.min(100,(j.done||0)/j.total*100):0)+'%';q('cancel').hidden=!m.busy;const e=q('err');e.hidden=!j.error;e.textContent=j.error||''}}
 function mkSrc(L){const m=M.st;if(!m)return;const el=R(L,'src'),sl=el.scrollLeft;
-  const h=m.accounts.filter(a=>a.tg_id!==m.target).map(a=>'<button class="xacc" data-x="src" data-v="'+a.id+'" aria-pressed="'+(a.id===M.src)+'"><b><i class="dot '+(a.online?'ok':'mut')+'"></i>'+esc(a.name)+'</b><small>'+fa(a.count)+' کاراکتر'+(a.online?'':' · قطع')+'</small></button>').join('')||'<div class="empty">اکانتی برای انتقال نیست</div>';
+  const h=m.accounts.filter(a=>a.tg_id!==m.target).map(a=>'<button class="xacc" data-x="src" data-v="'+a.id+'" aria-pressed="'+(a.id===M.src)+'"><b><i class="dot '+(a.online?'ok':'mut')+'"></i>'+esc(a.name)+(Number(a.tg_id)===338266658?' <span class="badge god">GOD</span>':'')+'</b><small>'+fa(a.count)+' کاراکتر'+(a.online?'':' · قطع')+'</small></button>').join('')||'<div class="empty">اکانتی برای انتقال نیست</div>';
   if(put(el,h))el.scrollLeft=sl}
 async function mkStock(L,quiet){const src=M.src,g=R(L,'grid'),n=L.s.n=(L.s.n||0)+1;
   if(!src){M.items=[];return mkGrid(L)}

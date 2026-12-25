@@ -46,7 +46,6 @@ GONE_CHECKS = 5         # checks without a Confirm button and without a receipt 
 RECEIPT_GRACE = 1.0     # more than one receipt may follow the first one: this long is waited for them
 PAUSE = (0.6, 1.2)      # random pause between two commands of one account (the previous one is already confirmed)
 MAX_STREAK = 2          # this many failures in a row move on to the next account
-MAX_FLOOD = 120         # a longer FloodWait skips the rest of that account
 SYNC_TTL = 900          # the archive is not read again for a run that starts this soon after the last sync
 DELETE_AFTER = 10       # the gift group is deleted this long after the last gift
 GOD = 338266658         # the only receiver of group gifts; its own characters are not counted
@@ -474,12 +473,8 @@ async def send_batch(engine, acc, batch, peer, reply_to, levels, ctx, todo):
             await gift_one(engine, aid, peer, reply_to, batch, levels)
         except errors.FloodWaitError as e:
             engine.on_flood(aid, e.seconds)
-            if e.seconds > MAX_FLOOD or attempt == 2:
-                engine.log(f"🎁 {name}: FloodWait {e.seconds}s; skipping the rest of this account")
-                stats["failed"] = stats.get("failed", 0) + len(batch)
-                return "stop"
-            await asyncio.sleep(e.seconds + 1)
-            continue
+            skip_flooded(engine, name, len(batch) + len(todo))
+            return "stop"
         except GiftMissing as e:
             gone = e.ids(batch) or (batch if len(batch) == 1 else [])
             if not gone:
@@ -548,6 +543,12 @@ async def one_by_one(engine, acc, batch, peer, reply_to, levels, ctx, todo, why)
     return "ok" if good else "fail"
 
 
+def skip_flooded(engine, name, left):
+    """An account in FloodWait is never waited for: its characters stay pending for the next run."""
+    engine.gift_stats["skipped"] = engine.gift_stats.get("skipped", 0) + left
+    engine.log(f"🎁 {name}: in FloodWait; skipped ({left} characters stay for the next run)")
+
+
 async def gift_account(engine, acc, items, peer, reply_to, levels, ctx):
     """All pending characters of one account: BATCH per command, the next one only after the receipt."""
     aid, name = acc["id"], acc["name"]
@@ -557,8 +558,9 @@ async def gift_account(engine, acc, items, peer, reply_to, levels, ctx):
         if streak >= MAX_STREAK:
             engine.log(f"🎁 {name}: {MAX_STREAK} errors in a row; moving to the next account")
             return
-        while engine.flooded(aid):
-            await asyncio.sleep(max(1, engine.flood[aid] - time.time()))
+        if engine.flooded(aid):
+            skip_flooded(engine, name, len(todo))
+            return
         batch = take_batch(todo, size)
         outcome = await send_batch(engine, acc, batch, peer, reply_to, levels, ctx, todo)
         if outcome == "stop":
@@ -596,13 +598,18 @@ async def run(engine, levels):
             if acc["tg_id"] == recipient or engine.cleaning(acc["id"]):
                 continue
             items = pending_items(engine.db, acc["id"], levels)
-            if items:
-                plan.append((acc, items))
+            if not items:
+                continue
+            if engine.flooded(acc["id"]):
+                skip_flooded(engine, acc["name"], len(items))
+                continue
+            plan.append((acc, items))
         plan.sort(key=lambda p: -len(p[1]))
         stats.update(total=sum(len(i) for _, i in plan), batch=BATCH)
         if not plan:
             stats.update(state="Finished")
-            engine.log("🎁 Nothing to gift for these levels")
+            engine.log("🎁 Every account with these levels is in FloodWait" if stats.get("skipped")
+                       else "🎁 Nothing to gift for these levels")
             return
         ctx = await edit_ctx(engine, recipient, name)
         ctx["batch"] = brain.batch(engine, BATCH)       # the brain widens the batch when Telegram is calm

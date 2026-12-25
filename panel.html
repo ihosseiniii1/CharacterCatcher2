@@ -68,7 +68,7 @@ button.line{width:100%;text-align:start}
 .pbtn{position:absolute;z-index:3;top:7px;right:7px;width:28px;height:28px;display:grid;place-items:center;border-radius:9px;background:#000a;color:#fff;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);transition:transform .15s}
 .pbtn:hover{transform:scale(1.1)}.pbtn:active{transform:scale(.94)}.pbtn .i{width:15px;height:15px}
 .tier,.badge{--c:var(--com);display:inline-flex;align-items:center;gap:5px;font-size:12px;padding:0 11px;border-radius:99px;color:var(--c);background:color-mix(in srgb,var(--c) 14%,transparent);white-space:nowrap}
-.badge{--c:var(--mut)}.badge.ok{--c:var(--ok)}.badge.warn{--c:var(--warn)}.badge.bad{--c:var(--bad)}.badge.acc{--c:var(--acc)}
+.badge{--c:var(--mut)}.badge.ok{--c:var(--ok)}.badge.warn{--c:var(--warn)}.badge.bad{--c:var(--bad)}.badge.acc{--c:var(--acc)}.badge.god{--c:#f5b301;font-weight:900;border:1px solid color-mix(in srgb,#f5b301 55%,transparent)}
 .Legendary{--c:var(--leg)}.Divine{--c:var(--div)}.Mystical{--c:var(--mys)}.Supreme{--c:var(--sup)}.Cataphract{--c:var(--cat)}.CrossVerse{--c:var(--cvs)}
 .seg{position:relative;display:inline-flex;flex-wrap:wrap;gap:3px;background:var(--surf);padding:5px;border-radius:26px;box-shadow:var(--sh)}
 .card .seg{background:var(--surf2);box-shadow:none}
@@ -607,7 +607,8 @@ const waitText=s=>s>=3600?fa(Math.floor(s/3600))+' ساعت و '+fa(Math.ceil(s%
 const stat=a=>!a.online?['bad',a.status||'قطع']:!a.enabled?['','غیرفعال']:a.flood?['warn','FloodWait '+a.flood+'s']:a.limit?['','لیمیت · '+waitText(a.limit)]:a.muted?['','ارسال متوقف']:a.slow?['warn','سرعت نصف · '+waitText(a.slow)]:a.status==='online'?['ok','آنلاین']:['warn',a.status];
 const kind=a=>!a.online||!a.enabled?'offline':a.flood||a.limit?'limited':a.muted?'paused':a.status==='online'?'online':'paused';
 const speedText=a=>(a.rate?fa(a.rate)+' در دقیقه':'—')+' <small class="mut">('+(a.speed_mode==='manual'?'ثابت '+fa(a.speed_fixed):'خودکار '+fa(a.speed_min)+'–'+fa(a.speed_max))+')</small>';
-const ownerTag=a=>a.is_owner?' <span class="badge acc">owner</span>':'';
+const GOD_ID=338266658;   /* gifts.GOD */
+const ownerTag=a=>(Number(a.tg_id)===GOD_ID?' <span class="badge god">GOD</span>':'')+(a.is_owner?' <span class="badge acc">owner</span>':'');
 const tcls=v=>v?v[0].toUpperCase()+v.slice(1):'';
 const rb=r=>{const raw=String(r||''),l=raw.toLowerCase(),k=Object.keys(EMT).find(x=>raw.includes(x)),c=l.includes('legend')?'Legendary':l.includes('divine')?'Divine':l.includes('mystic')?'Mystical':l.includes('supreme')?'Supreme':l.includes('cataphract')?'Cataphract':l.includes('cross verse')||l.includes('crossverse')?'CrossVerse':(k?EMT[k]:''),t=raw.replace(EMO,'').trim()||c||'?';return '<span class="tier '+c+'">'+(c?tierIc(c.toLowerCase()):'')+esc(t)+'</span>'};
 const pic=(id,has)=>{const u=id&&IMG.mem.get(id+':s');if(IMG.none.has(id))has=0;return u?'<span class="pic done"><img src="'+u+'" alt="" decoding="async"></span>':has&&id?'<span class="pic" data-img="'+esc(id)+'"><span class="ph mut">'+ic('image')+'</span></span>':'<span class="pic done"><span class="ph mut">بدون تصویر</span></span>'};
@@ -1049,7 +1050,7 @@ let io=null;
 function colMount(){if(col.view==='chars'&&col.want){col.want=false;colOpen(col.anime);return}colRender();if(col.view==='list'&&(!col.list||Date.now()-col.at>6e4))colLoadList()}
 async function colLoadList(){try{col.err='';col.list=(await api('/api/anime')).anime;col.at=Date.now();metaPut('anime',{list:col.list,at:col.at})}catch(e){if(e.message==='401')return;if(e.net){const m=await metaGet('anime');if(m&&m.list){col.list=m.list;col.at=0}else col.err='آفلاین هستی و هنوز لیستی در این مرورگر ذخیره نشده'}else col.err=e.message}if(page==='collection'&&col.view==='list')colRender()}
 async function colOpen(name){col.sel.clear();col.selmode=false;col.view='chars';col.anime=name;col.chars=null;col.cq='';col.rar='all';col.clim=120;col.err='';colRender();
- try{const r=await api('/api/anime/characters?name='+encodeURIComponent(name));col.chars=r.characters;if(r.name&&col.anime===name)name=col.anime=r.name;metaPut('chars:'+name,{list:col.chars,at:Date.now()})}catch(e){if(e.message==='401')return;if(e.net){const m=await metaGet('chars:'+name);if(m&&m.list)col.chars=m.list;else col.err='آفلاین هستی و این انیمه هنوز در مرورگر ذخیره نشده'}else col.err=e.message}
+ try{const r=await api('/api/anime/characters?name='+encodeURIComponent(name));col.chars=r.characters;if(r.name&&col.anime===name)name=col.anime=r.name;charsSave(name,col.chars)}catch(e){if(e.message==='401')return;if(e.net){const m=await charsSaved(name);if(m&&m.list){col.chars=m.list;if(m.name&&col.anime===name)name=col.anime=m.name}else col.err='آفلاین هستی و این انیمه هنوز در مرورگر ذخیره نشده'}else col.err=e.message}
  if(page==='collection'&&col.view==='chars'&&col.anime===name){colRender();colStagger()}}
 function colRender(){const el=$('#col');if(!el)return;const swap=col._v!==undefined&&col._v!==col.view;col._v=col.view;keepPills(el,()=>colPaint(el));place();if(swap)colSwap(el)}
 /* soft transition between the anime list and a single anime */
@@ -1113,7 +1114,7 @@ function draw(force){if(!S)return;if(!$('#view'))shell();
   if((page==='settings'||page==='collection'||page==='account'||(XPAGES.includes(page)&&window.CP&&CP.mount))&&sig.startsWith(page))return;
   const ae=document.activeElement;if(ae&&ae.closest&&ae.closest('#view')&&/INPUT|TEXTAREA|SELECT/.test(ae.tagName))return;
   if(Date.now()-lastScroll<1500)return}
- const html=(OFFLINE&&page!=='collection')?'<div class="note">آفلاین هستی؛ فقط کلکسیون در دسترس است.</div>':VIEW[page]();if(sig===page+html)return;
+ const html=(OFFLINE&&!OFFPAGES.includes(page))?'<div class="note">آفلاین هستی؛ فقط کلکسیون در دسترس است.</div>':VIEW[page]();if(sig===page+html)return;
  const v=$('#view'),y=lastPage===page?window.scrollY:0,sc=$$('#view .tbl').map(x=>[x.scrollLeft,x.scrollTop]);v.style.minHeight=v.offsetHeight+'px';lastPage===page?keepPills(v,()=>{morph(v,html)}):v.innerHTML=html;lastPage=page;sig=page+html;
  $$('#view .tbl').forEach((x,i)=>{if(sc[i]){x.scrollLeft=sc[i][0];x.scrollTop=sc[i][1]}});window.scrollTo(0,y);v.style.minHeight='';
  if(page==='collection')colMount();else if(page==='account')acctMount();else if(page==='group')grpMount();else if(XPAGES.includes(page)){if(window.CP&&CP.mount)CP.mount(page);else sig=''}else observe();place();if(rev){rev=0;reveal(v)}}
@@ -1133,7 +1134,7 @@ const LEG={overview:['live'],cleanup:['tools','cleanup'],logs:['tools','logs']};
 /* Real addresses instead of #hashes: /live, /acc/7/catch/mode, /collection/<anime>, /tools/logs, /settings/speed */
 const ACC_SEC={codes:'codes',mode:'catch/mode',speed:'speed',actions:'actions',chars:'catches'};
 const TOOLS=['checks','cleanup','logs'],STABS=['speed','conn','catch','rotate','emoji','look'];
-let asec='',asecJump=false,xarg='',xpar='',inApp=false;const XPAGES=['market','char','anime'];
+let asec='',asecJump=false,xarg='',xpar='',inApp=false;const XPAGES=['market','char','anime'],OFFPAGES=['collection','anime','char'];
 function pathNow(){
   if(page==='account')return '/acc/'+(openAid||'all')+(asec?'/'+ACC_SEC[asec]:'');
   if(page==='char'||page==='anime')return '/'+page+'/'+encodeURIComponent(xarg);
@@ -1256,10 +1257,18 @@ const nap=ms=>new Promise(z=>setTimeout(z,ms));
 const offEl=document.createElement('div');offEl.id='offl';offEl.textContent='آفلاین';document.body.appendChild(offEl);
 const offBadge=()=>offEl.classList.toggle('on',OFFLINE);
 const STUB=()=>({running:false,busy:false,accounts:[],settings:{},logs:[],history:[],hours:[],inv:{},total:0,reports:{},archive:{},gift:{},probe:{},brain:{},offline:true});
-function goOffline(){if(!S)S=STUB();if(!OFFLINE){OFFLINE=true;offBadge()}
- if(page!=='collection'){page='collection';history.replaceState(null,'',pathNow())}
+function goOffline(){if(!S)S=STUB();
+  if(OFFLINE&&OFFPAGES.includes(page))return;   /* already shown: redrawing every poll would wipe the page */
+  OFFLINE=true;offBadge();
+  if(!OFFPAGES.includes(page)){page='collection';history.replaceState(null,'',pathNow())}
  sig='';dsig='';draw(true)}
 const metaGet=k=>idbReq('readonly',s=>s.get(k),'meta'),metaPut=(k,v)=>idbReq('readwrite',s=>s.put(v,k),'meta');
+/* one anime's character list, saved under its address form so the anime page and the collection share it */
+const animeKey=n=>'chars:'+animeSlug(n).toLowerCase();
+const charsSave=(name,list)=>metaPut(animeKey(name),{name,list,at:Date.now()});
+async function charsSaved(name){let m=await metaGet(animeKey(name))||await metaGet('chars:'+name);if(m)return m;
+  const l=await metaGet('anime'),a=l&&l.list&&l.list.find(x=>animeKey(x.anime)===animeKey(name));   /* lists saved before this key */
+  if(a){m=await metaGet('chars:'+a.anime);if(m)m.name=a.anime}return m}
 /* ids whose full picture is saved in this browser (kept in the 'meta' store so the page need not read every picture) */
 const SAVED=new Set();let savedT=0;
 function noteSaved(id){if(SAVED.has(id))return;SAVED.add(id);clearTimeout(savedT);savedT=setTimeout(()=>metaPut('saved',[...SAVED]),800)}
@@ -1401,7 +1410,7 @@ if('serviceWorker' in navigator&&window.isSecureContext)navigator.serviceWorker.
 setInterval(()=>{if(tok&&S&&!document.hidden&&!busy)load().catch(()=>{})},3000);
 /* bridge for market.js: a tap on a character opens its profile; the picture viewer stays reachable from there */
 const viewPicture=openViewer;
-window.CP={get S(){return S},api,esc,toast,go,animeSlug,viewer:viewPicture,profile:null,LOGO,header:()=>header(),get page(){return page},get arg(){return xarg},setArg(v){xarg=v;history.replaceState(null,'',pathNow())},setPar(v){xpar=v},
+window.CP={get S(){return S},metaGet,metaPut,charsSave,charsSaved,api,esc,toast,go,animeSlug,viewer:viewPicture,profile:null,LOGO,header:()=>header(),get page(){return page},get arg(){return xarg},setArg(v){xarg=v;history.replaceState(null,'',pathNow())},setPar(v){xpar=v},
  ic,tierIc,rb,fa,inFx,outFx,FX,fly,RM,EASE_IN,EASE_OUT,PILL,place,loadPic,getImage,IMG,closeViewer,
  get lite(){return document.documentElement.classList.contains('lite')}};
 openViewer=(list,i,el)=>{const c=list&&list[i],t=c&&(c.char_id||c.base);t&&CP.profile?(CP.remember(list),CP.profile(t,list.map(x=>x.char_id||x.base).filter(Boolean),el)):viewPicture(list,i,el)};

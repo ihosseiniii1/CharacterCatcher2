@@ -8,7 +8,6 @@ import brain
 import market
 
 JOIN_PASSES = 3             # accounts that could not join are tried again this many times in total
-MAX_JOIN_FLOOD = 900        # a longer FloodWait on joining is not waited for
 JOIN_PARALLEL = 6           # accounts joining at the same moment
 
 
@@ -24,6 +23,10 @@ async def join_all(engine, job, maker, channel, chat, code, views, ids=None):
     async def one(aid):
         name = (engine.db.account(aid) or {}).get("name") or str(aid)
         async with gate:
+            if engine.flooded(aid):      # never waited for
+                left.remove(aid)
+                engine.log(f"👥 {name}: in FloodWait; skipped")
+                return
             try:
                 client = await market.online(engine, aid)
                 if client not in views:
@@ -36,11 +39,8 @@ async def join_all(engine, job, maker, channel, chat, code, views, ids=None):
                 left.remove(aid)
                 job["state"] = f"عضویت اکانت‌ها {len(peers)}/{total}"
             except errors.FloodWaitError as e:
+                engine.on_flood(aid, e.seconds)    # the next pass skips it
                 why[aid] = f"FloodWait {e.seconds}s"
-                brain.note_flood(e.seconds)
-                if e.seconds <= MAX_JOIN_FLOOD:
-                    engine.log(f"👥 {name}: FloodWait {e.seconds}s while joining; waiting")
-                    await asyncio.sleep(e.seconds + 1)
             except Exception as e:
                 why[aid] = f"{type(e).__name__}: {e}"
 

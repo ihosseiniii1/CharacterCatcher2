@@ -128,6 +128,12 @@ async def start(engine, data):
         srcs.append((acc, ids))
     if not srcs:
         raise ValueError("هیچ اکانت فرستنده‌ای باقی نماند")
+    flooded = [a["name"] for a, _ in srcs if engine.flooded(a["id"])]
+    srcs = [(a, i) for a, i in srcs if not engine.flooded(a["id"])]
+    if flooded:
+        engine.log(f"🕶 در FloodWait هستند و رد شدند: {'، '.join(flooded)}")
+    if not srcs:
+        raise ValueError("همهٔ اکانت‌های فرستنده در FloodWait هستند")
     names = [a["name"] for a, _ in srcs]
     label = names[0] if len(names) == 1 else f"{names[0]} + {len(names) - 1} اکانت دیگر"
     total = sum(len(i) for _, i in srcs)
@@ -280,13 +286,12 @@ def other_makers(engine, party):
     the participants is allowed to. The participants themselves are never candidates."""
     used = {aid for aid, c in engine.clients.items() if any(c is p for p in party)}
     ids = [r["id"] for r in engine.db.rows("SELECT id FROM accounts WHERE enabled=1 ORDER BY id")
-           if r["id"] not in used]
+           if r["id"] not in used and not engine.flooded(r["id"])]
     return ([aid for aid in ids if aid in engine.clients]
             + [aid for aid in ids if aid not in engine.clients])[:EXTRA_MAKERS]
 
 
 SKIP_REST = ("spam", "ignor", "too fast")   # bot refusals that end this source account for now
-MAX_FLOOD = 120                             # a longer FloodWait skips the rest of that account
 
 
 async def hand_over(engine, job, acc, peer, anchor_id, item):
@@ -298,11 +303,8 @@ async def hand_over(engine, job, acc, peer, anchor_id, item):
             return "ok"
         except errors.FloodWaitError as e:
             engine.on_flood(acc["id"], e.seconds)
-            if e.seconds > MAX_FLOOD or attempt == 2:
-                engine.log(f"🕶 {acc['name']}: FloodWait {e.seconds}s؛ بقیهٔ این اکانت رد شد")
-                return "stop"
-            job["state"] = f"انتظار {e.seconds} ثانیه (FloodWait)…"
-            await asyncio.sleep(e.seconds + 1)
+            engine.log(f"🕶 {acc['name']}: FloodWait {e.seconds}s؛ بقیهٔ این اکانت رد شد")
+            return "stop"
         except gifts.GiftMissing:
             engine.log(f"🕶 {acc['name']}: {item['name'] or item['char_id']} در حرم این اکانت نیست؛ SOLD شد")
             return "miss"
@@ -380,6 +382,10 @@ async def run(engine, srcs, dst):
             async with gate:
                 peer = utils.get_input_peer(views[clients[acc["id"]]])
                 for k, cid in enumerate(ids):
+                    if engine.flooded(acc["id"]):
+                        engine.log(f"🕶 {acc['name']}: در FloodWait است؛ بقیهٔ این اکانت رد شد")
+                        job["total"] -= len(ids) - k
+                        break
                     rows = engine.db.rows("SELECT id,name,char_id,rarity,anime FROM history WHERE account_id=? "
                                           "AND char_id=? AND COALESCE(gifted,0)=0 ORDER BY id LIMIT 1",
                                           (acc["id"], cid))
