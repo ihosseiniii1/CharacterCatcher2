@@ -27,6 +27,7 @@ import media
 import pacer
 import renew
 import viewpage
+import vpn
 from db import DEFAULTS
 from walls import WallStore
 from werkzeug.middleware.proxy_fix import ProxyFix
@@ -37,7 +38,8 @@ RESTORE_BODY = 40 * 1024 * 1024
 WALL_BODY = 1_300_000           # one background picture: 950 000 characters + a thumbnail + JSON
 GZIP_MIN = 1024
 LIMITS = {"multi_count": (1, 10), "helper_timeout": (5, 120), "result_timeout": (5, 120), "group_rate": (0, 3000), "ask_parallel": (0, 100), "flood_slow_minutes": (0, 180),
-          "rotate_minutes": (5, 1440), "pace": (0, 2)}
+          "rotate_minutes": (5, 1440), "pace": (0, 2),
+          "vpn_port_ws": (1, 65535), "vpn_port_xh": (1, 65535), "vpn_port_hu": (1, 65535), "vpn_port_api": (1, 65535), "vpn_days": (0, 3650)}
 PUBLIC_SETTINGS = tuple(DEFAULTS)
 DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
 
@@ -94,6 +96,9 @@ def create_app(db, engine, loop):
         recent = [t for t in attempts.get(ip, []) if now - t < 300]
         if len(recent) >= 10:
             return jsonify(error="Too many attempts; wait a few minutes"), 429
+        if request.path.startswith("/api/vpn/sub/"):
+            # A VPN client cannot send the token header: the config uuid inside the link IS the secret.
+            return None if engine.has_owner() else Response("not ready", 403, mimetype="text/plain")
         expected = db.settings().get("web_token", "")
         given = request.headers.get("X-Token", "")
         if not expected or not hmac.compare_digest(given.encode(), expected.encode()):
@@ -209,6 +214,7 @@ def create_app(db, engine, loop):
                        imgkey=image_key(),
                        gift=dict(engine.gift_stats),
                        botarchive=dict(engine.botarchive_stats, **pacer.of(engine).view()),
+                       vpn=vpn.view(engine),
                        perf=engine.perf_view(),
                        gifting=bool(engine.gift_task and not engine.gift_task.done()),
                        probe=engine.probe_view(),
@@ -248,6 +254,20 @@ def create_app(db, engine, loop):
                 data[key] = "@" + ref[1] if ref[0] == "user" else group_id(value) if ref[0] == "id" else value
             if key in ("supreme_enabled", "rotate_enabled", "rotate_themed"):
                 data[key] = "1" if value.lower() in ("1", "true", "on", "yes") else "0"
+            if key == "vpn_quota":
+                try:
+                    q = float(value or 0)
+                except ValueError:
+                    q = -1
+                if not 0 <= q <= 100000:
+                    raise ValueError("VPN quota: enter GB as a number (0 = unlimited)")
+                data[key] = str(int(q)) if q == int(q) else str(q)
+            if key == "vpn_domain":
+                data[key] = value.lower().replace("http://", "").replace("https://", "").strip("/").strip()
+                if data[key] and ("/" in data[key] or " " in data[key]):
+                    raise ValueError("VPN address: enter a domain or leave it empty for the server's own IP")
+            if key.startswith("vpn_path_"):
+                data[key] = "/" + value.strip().lstrip("/") if value.strip() else "/" + key[9:]
             if key == "multi_groups":
                 data[key] = "\n".join(extra_groups.normalize_links(value))
             if key == "supreme_groups":
@@ -279,6 +299,8 @@ def create_app(db, engine, loop):
             wait(engine.restart_archive())      # only the archive restarts; the catching goes on
         if "archive_group" in changed:
             wait(call(engine.mirror_now.set))       # only the new archive group counts from now on
+        if changed & vpn.SETTINGS_KEYS:
+            wait(vpn.apply(engine))     # the config is rebuilt; Xray restarts only when it is running
         if restart:
             try:
                 wait(engine.start())
@@ -634,6 +656,40 @@ def create_app(db, engine, loop):
             engine.copy_now.set()
         wait(switch())
         return jsonify(ok=True)
+
+    @app.post("/api/vpn/<action>")
+    def vpn_control(action):
+        body = request.get_json(silent=True) or {}
+        if action == "start":
+            wait(vpn.turn_on(engine))
+        elif action == "stop":
+            wait(vpn.turn_off(engine))
+        elif action == "restart":
+            wait(vpn.restart(engine))
+        elif action == "create":
+            wait(vpn.create(engine, int(body.get("account_id", 0)),
+                            float(body.get("quota", 0)), int(body.get("days", 0))))
+        elif action == "quota":
+            wait(vpn.set_quota(engine, body.get("uuid", ""),
+                              float(body.get("quota", 0)), int(body.get("days", 0))))
+        elif action == "delete":
+            wait(vpn.delete(engine, body.get("uuid", "")))
+        elif action == "reset":
+            wait(vpn.reset_traffic(engine, body.get("uuid", "")))
+        elif action == "toggle":
+            wait(vpn.toggle(engine, body.get("uuid", "")))
+        else:
+            raise ValueError("unknown action")
+        return jsonify(ok=True, vpn=vpn.view(engine))
+
+    @app.get("/api/vpn/sub/<token>")
+    def vpn_sub(token):
+        """The subscription a VPN client imports: base64 of the three vless links of one config."""
+        rows = engine.db.rows("SELECT * FROM vpn WHERE uuid=?", (token,))
+        if not rows:
+            abort(404)
+        return Response(vpn.sub_body(rows[0], engine), mimetype="text/plain",
+                        headers={"Cache-Control": "no-store"})
 
     @app.get("/api/group")
     def group_page():
