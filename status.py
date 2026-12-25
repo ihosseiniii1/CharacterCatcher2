@@ -96,11 +96,18 @@ def plan(db, items):
     A status that is already written is never taken away."""
     accounts = db.rows("SELECT id,tg_id,name FROM accounts")
     by_id, by_tg = {a["id"]: a for a in accounts}, {a["tg_id"]: a for a in accounts}
+    names = {}
+    for a in accounts:
+        names.setdefault(a["name"], []).append(a["tg_id"])
     pool = {}
     for row in db.rows("SELECT * FROM history WHERE COALESCE(char_id,'')!='' ORDER BY id"):
         pool.setdefault(str(row["char_id"]), []).append(row)
     edits = []
     for item in items:
+        # older versions could name the new owner without a profile link: a unique panel name counts
+        same = names.get(item["to_name"], [])
+        if not item["to_uid"] and len(same) == 1 and same[0] != item["catcher_uid"]:
+            item = dict(item, to_uid=same[0])
         rows = pool.get(str(item["char_id"]), [])
         row = None
         for r in rows:
@@ -115,10 +122,8 @@ def plan(db, items):
         shown = item["status"]
         name, tg = row.get("to_name") or item["to_name"], row.get("to_tg") or item["to_uid"]
         inside = by_tg.get(tg)
-        if row["gifted"] == 2:
-            want = "SOLD"
-        elif row["gifted"] == 1:
-            if inside and not row.get("moved") and shown:       # written as SOLD by an older version
+        if row["gifted"]:
+            if inside and not row.get("moved") and shown:       # it went to a panel account, not away
                 want = "GIFTED"
                 transfer(db, row["id"], inside, name or inside["name"], tg)
             else:
@@ -139,10 +144,10 @@ def plan(db, items):
 async def reconcile(engine, owner, target, items):
     """Edit every archive message whose status is out of date. -> how many were edited."""
     edits = plan(engine.db, items)
-    gate, count = asyncio.Semaphore(PARALLEL), 0
+    gate, count, fixed = asyncio.Semaphore(PARALLEL), 0, 0
 
     async def one(item, status, name, tg):
-        nonlocal count
+        nonlocal count, fixed
         async with gate:
             info = card.info_of(item["msg"])
             info["status"] = status
@@ -150,8 +155,12 @@ async def reconcile(engine, owner, target, items):
                 info["gifted"] = name or "?"
             if await safe_write(engine, owner, target, item["msg"], info, tg):
                 count += 1
+                fixed += status == "GIFTED" and item["status"] == "SOLD"
 
     await asyncio.gather(*(one(*e) for e in edits))
     if count:
         engine.log(f"📝 {count} archive status(es) updated")
+    wanted = sum(status == "GIFTED" and item["status"] == "SOLD" for item, status, _, _ in edits)
+    engine.status_report = {"fixed": fixed, "failed": wanted - fixed,
+                            "sold": sum(i["status"] == "SOLD" for i in items) - fixed}
     return count

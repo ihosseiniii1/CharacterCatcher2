@@ -163,6 +163,7 @@ class Engine:
         self.gift_task = None        # /cgift job: gives characters away, one account at a time
         self.gift_stats = {}
         self.market_task = None
+        self.check_task, self.status_report = None, None
         self.bot = None                     # the panel's control bot (set by app.py)
         self.botarchive_stats = {}
         self.copy_now = asyncio.Event()     # set = the bot archive looks at once (see botarchive.py)
@@ -1133,11 +1134,29 @@ class Engine:
             await asyncio.gather(self.gift_task, return_exceptions=True)
 
     async def sync_gifts(self):
-        """Make the character list match the archive group now (the panel's sync button)."""
+        """The panel's check button: match the list with the archive and repair SOLD / GIFTED. Runs in the
+        background, because editing a large archive takes longer than a web request."""
         if self.gift_task and not self.gift_task.done():
             raise ValueError("Gifting is already running")
-        added, removed = await mirror.run(self)
-        self.log(f"📚 Archive sync: {added} added, {removed} removed")
+        if self.check_task and not self.check_task.done():
+            raise ValueError("The check is already running")
+        self.owner()
+
+        async def check():
+            self.log("📚 Checking the archive statuses…")
+            try:
+                self.status_report = None
+                added, removed = await mirror.run(self)
+                r = self.status_report
+                if r is None:
+                    self.log("📚 The check did not run (no archive set, or a transfer is running)")
+                    return
+                self.log(f"📚 Check finished: {r['fixed']} changed from SOLD to GIFTED, {r['failed']} could not "
+                         f"be edited, {r['sold']} stay SOLD ({added} added, {removed} removed)")
+            except Exception as e:
+                self.log(f"📚 Check failed ({type(e).__name__}: {e})")
+
+        self.check_task = self.spawn_bg(check())
 
     def flooded(self, aid):
         return self.flood.get(aid, 0) > time.time()
