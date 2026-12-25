@@ -42,7 +42,7 @@ def lines_of(info):
     if info.get("gifted") is not None:
         rows.append(("🎁 Gifted to", info["gifted"] or "?", "gifted"))
     status = info.get("status") or ("SOLD" if info.get("gifted") is not None else "CATCHED")
-    rows.append(({"GIFTED": "🟩", "SOLD": "🟥"}.get(status, "🟦") + " Status", status, None))
+    rows.append(({"GIFTED": "🟩", "SOLD": "🟥", "NOT FOUND": "⛔"}.get(status, "🟦") + " Status", status, None))
     return rows
 
 
@@ -191,7 +191,7 @@ def info_of(message):
         elif "gifted to:" in plain:
             info["gifted"] = line.split(":", 1)[1].strip()
         elif "status:" in plain and "catched" not in plain:     # CATCHED = still held: no mark to read
-            info["status"] = "GIFTED" if "gifted" in plain else "SOLD"
+            info["status"] = "NOT FOUND" if "not found" in plain else "GIFTED" if "gifted" in plain else "SOLD"
     if info["status"] is None and info["gifted"] is not None:
         info["status"] = "SOLD"
     return info

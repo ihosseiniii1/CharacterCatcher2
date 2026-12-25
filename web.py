@@ -392,7 +392,7 @@ def create_app(db, engine, loop):
                                                      "ORDER BY COUNT(*) DESC") if slug(r["anime"]) == slug(name)), name)
         rows = db.read("SELECT COALESCE(char_id,'') AS char_id, MAX(name) AS name, MAX(rarity) AS rarity, "
                        "MAX(COALESCE(base,'')) AS base, COUNT(*) AS n, "
-                       "SUM(CASE WHEN COALESCE(gifted,0)>0 THEN 1 ELSE 0 END) AS sold, "
+                       "SUM(CASE WHEN gifted=1 THEN 1 ELSE 0 END) AS sold, SUM(CASE WHEN gifted=2 THEN 1 ELSE 0 END) AS nf, "
                        "MAX(CASE WHEN msg_key IS NOT NULL THEN 1 ELSE 0 END) AS src "
                        "FROM history WHERE anime=? COLLATE NOCASE "
                        "GROUP BY CASE WHEN COALESCE(char_id,'')!='' THEN char_id ELSE name END "
@@ -414,7 +414,7 @@ def create_app(db, engine, loop):
         rows = db.read(
             "SELECT COALESCE(char_id,'') AS char_id, MAX(name) AS name, MAX(rarity) AS rarity, "
             "MAX(anime) AS anime, MAX(COALESCE(base,'')) AS base, COUNT(*) AS n, "
-            "SUM(CASE WHEN COALESCE(gifted,0)>0 THEN 1 ELSE 0 END) AS sold FROM history "
+            "SUM(CASE WHEN gifted=1 THEN 1 ELSE 0 END) AS sold, SUM(CASE WHEN gifted=2 THEN 1 ELSE 0 END) AS nf FROM history "
             "WHERE (?!='' AND char_id=?) OR (?!='' AND char_id LIKE ? ESCAPE '\\') OR name LIKE ? ESCAPE '\\' "
             "OR base LIKE ? ESCAPE '\\' "
             "GROUP BY CASE WHEN COALESCE(char_id,'')!='' THEN char_id ELSE name END "
@@ -493,10 +493,10 @@ def create_app(db, engine, loop):
         info = {}
         for r in db.read("SELECT char_id,name,rarity,anime,account,at,COALESCE(gifted,0) AS gifted FROM history "
                          f"WHERE char_id IN ({marks}) ORDER BY at DESC", tuple(ids)):
-            row = info.setdefault(r["char_id"], dict(r, n=0, sold=0))     # the newest catch of this character
+            row = info.setdefault(r["char_id"], dict(r, n=0, sold=0, nf=0))     # the newest catch of this character
             row["n"] += 1
             if r["gifted"]:
-                row["sold"] += 1
+                row["nf" if r["gifted"] == 2 else "sold"] += 1
         items = [info.get(i) or {"char_id": i, "n": 0} for i in ids]
         page = viewpage.render(items, ids.index(char_id) if char_id in ids else 0, image_key())
         return Response(page, mimetype="text/html")
@@ -651,7 +651,7 @@ def create_app(db, engine, loop):
         ids = sorted({m["char_id"] for m in feed if m.get("kind") == "caught" and m.get("char_id")})
         if ids:
             counts = {r["char_id"]: r for r in db.read(
-                "SELECT char_id, COUNT(*) AS n, SUM(CASE WHEN COALESCE(gifted,0)>0 THEN 1 ELSE 0 END) AS sold "
+                "SELECT char_id, COUNT(*) AS n, SUM(CASE WHEN gifted=1 THEN 1 ELSE 0 END) AS sold, SUM(CASE WHEN gifted=2 THEN 1 ELSE 0 END) AS nf "
                 "FROM history WHERE char_id IN (%s) GROUP BY char_id" % ",".join("?" * len(ids)), tuple(ids))}
             feed = [dict(m, n=counts[m["char_id"]]["n"], sold=counts[m["char_id"]]["sold"] or 0)
                     if m.get("kind") == "caught" and m.get("char_id") and m["char_id"] in counts else m

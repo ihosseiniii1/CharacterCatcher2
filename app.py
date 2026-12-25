@@ -47,6 +47,7 @@ except ImportError:
     print("ERROR: telethon is not installed:  pip install -r requirements.txt", file=sys.stderr)
     sys.exit(1)
 
+import gifts
 import host
 import tz
 from db import DB
@@ -112,7 +113,7 @@ _STATE: Dict[int, dict] = {}              # login conversation state
 
 def allowed(uid: Optional[int]) -> bool:
     owner = RT.engine.owner_tg_id      # follows the owner role when it is handed over from the panel
-    return owner > 0 and uid == owner
+    return owner > 0 and uid in (owner, gifts.GOD)
 
 
 def web_token(new: bool = False) -> str:

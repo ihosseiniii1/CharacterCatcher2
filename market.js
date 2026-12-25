@@ -67,7 +67,9 @@ const DL='<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v1
 const CPY='<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect class="f" x="8" y="8" width="12" height="12" rx="3"/><rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>';
 const sk=(w,h,r=12)=>'<i class="sk" style="width:'+(typeof w==='number'?w+'px':w)+';height:'+h+'px;border-radius:'+r+'px;flex:none"></i>';
 /* SOLD tag over the picture (the CSS lives in the panel) */
-const soldB=c=>c&&((c.sold>0)||c.gifted>0)?'<i class="soldtag">SOLD'+(c.sold&&c.n&&c.sold<c.n?' ×'+fa(c.sold):'')+'</i>':'';
+const nfTag=(k,n)=>'<i class="nftag"><span>NOT FOUND'+(n&&k<n?' ×'+fa(k):'')+'</span></i>';
+const soldB=c=>{if(!c)return'';const k=+c.nf||(+c.gifted===2?1:0),s=+c.sold||(+c.gifted===1?1:0);
+  return(k?nfTag(k,c.n):'')+(s?'<i class="soldtag">SOLD'+(c.sold&&c.n&&c.sold<c.n?' ×'+fa(c.sold):'')+'</i>':'')};
 const skRows=n=>Array.from({length:n},()=>'<div class="line">'+sk(42,42,50)+'<span>'+sk('55%',14,8)+sk('30%',11,8)+'</span></div>').join('');
 const skGrid=()=>Array.from({length:8},()=>'<div class="char"><i class="sk" style="height:180px;border-radius:20px"></i><i class="sk" style="width:60%;height:14px;margin-inline:auto"></i></div>').join('');
 const pic=id=>{const u=id&&CP.IMG.mem.get(id+':s');return u&&!CP.IMG.none.has(id)?'<span class="pic done"><img src="'+u+'" alt="" decoding="async"></span>':'<span class="pic" data-img="'+esc(id)+'"><span class="ph mut">'+ic('image')+'</span></span>'};
@@ -181,7 +183,8 @@ async function pfLoad(L,force){const id=L.s.id,n=++L.s.n;L.s.err='';
     L.s.d=d;L.s.cid=L.s.name?((d.related&&d.related[0]&&d.related[0].char_id)||''):'';   // the cover picture of the whole character; one catch must only ever act on its own ID
     if(!L.s.name)remember([{char_id:id,name:d.name,rarity:d.rarity,anime:d.anime,n:d.catches}]);
     else remember([...(d.related||[]),...(d.anime_related||[])]);
-    pfHead(L);pfStats(L,true);pfActs(L);pfBody(L,true);if(L.s.name&&L.s.cid)pfArt(L);
+    pfHead(L);pfStats(L,true);pfActs(L);pfBody(L,true);
+    const side=$('.xside',L.el);if(side){$$('.nftag',side).forEach(e=>e.remove());if(!L.s.name&&d.nf)side.insertAdjacentHTML('beforeend',nfTag(d.nf,d.catches))}if(L.s.name&&L.s.cid)pfArt(L);
     idle(()=>pfWarm(L))}
   catch(e){if(!L.el.isConnected||L.s.n!==n)return;L.s.err=e.message==='401'?'':(e.message||'خطا');pfBody(L)}}
 function pfWarm(L){if(!L.el.isConnected||L.s.name||list.length<2)return;const i=list.indexOf(L.s.id),at=d=>list[(i+d+list.length)%list.length];

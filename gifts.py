@@ -20,6 +20,7 @@ import brain
 import archive
 import card
 import status
+import waves
 import mirror
 import giftroom
 import follow
@@ -36,12 +37,13 @@ def _env(name, default, low, high):
 
 
 BATCH = _env("GIFT_BATCH", 3, 1, 5)             # characters in one /cgift command
-PARALLEL = _env("GIFT_PARALLEL", 5, 3, 20)      # accounts gifting at the same moment
+PARALLEL = _env("GIFT_PARALLEL", 3, 1, 20)      # accounts per wave; the next wave waits for the whole wave
 REPLY_WAIT = 20         # upper limit (seconds) for the deal overview after /cgift; it is used the moment it arrives
 REFUSE_GRACE = 2        # a reply that is not an overview may still be edited into one this soon
 CLICK_WAIT = 6          # upper limit for a Cancel press to be acknowledged
 CLICK_EVERY = 1.5         # Confirm is pressed again after this long without a receipt ...
-CLICK_EVERY_MAX = 10    # ... slowing down to this, so Telegram does not flood-limit the account
+CLICK_EVERY_MAX = 4     # ... slowing down to this, so Telegram does not flood-limit the account
+CLICK_STUCK = 3             # an unanswered press is replaced after this long
 GONE_CHECKS = 5         # checks without a Confirm button and without a receipt before the result is unknown
 RECEIPT_GRACE = 1.0     # more than one receipt may follow the first one: this long is waited for them
 PAUSE = (0.6, 1.2)      # random pause between two commands of one account (the previous one is already confirmed)
@@ -191,7 +193,7 @@ async def note_gift(engine, ctx, acc, item, state):
         if status.holder_tg(msg, info) != acc["tg_id"]:
             continue    # already sold, or another account's copy
         info["status"] = state
-        if state == "SOLD" and item.get("lost"):
+        if state == "NOT FOUND":
             tg = card.mentions_of(msg)["gifted"]       # it left the harem: no new owner to name
         else:
             info["gifted"], tg = ctx["name"], ctx["tg"]
@@ -239,10 +241,10 @@ def record_done(engine, ctx, acc, item):
 
 
 def record_missing(engine, ctx, acc, item):
-    """'Not found in your harem': SOLD."""
+    """'Not found in your harem': NOT FOUND (history.gifted = 2)."""
     if item["id"] != -1:
         engine.db.run("UPDATE history SET gifted=2 WHERE id=?", (item["id"],))
-    ctx["edits"].put_nowait((acc, dict(item, lost=True), "SOLD"))
+    ctx["edits"].put_nowait((acc, item, "NOT FOUND"))
 
 
 def has_button(message, word):
@@ -322,6 +324,7 @@ async def confirm_until_done(engine, client, peer, queue, overview, test, ids, a
     """Press Confirm again and again until the receipt is seen. It only gives up (GiftUnsure) when the
     deal no longer has a Confirm button (or was deleted) and still no receipt can be found."""
     current, presses, gone, click, said = overview, 0, 0, None, set()
+    pressed, errs = 0.0, 0
     try:
         while True:
             if click is not None and click.done() and not click.cancelled():
@@ -336,8 +339,11 @@ async def confirm_until_done(engine, client, peer, queue, overview, test, ids, a
                 click = None
             if has_button(current, "confirm"):
                 gone = 0
-                if click is None or click.done():
-                    click = press_now(current, "confirm")
+                # a press the bot never answers must not hold back the next one
+                if click is None or click.done() or time.monotonic() - pressed >= CLICK_STUCK:
+                    if click is not None and not click.done():
+                        click.cancel()
+                    click, pressed = press_now(current, "confirm"), time.monotonic()
                     presses += 1
                     if presses % 10 == 0:
                         engine.log(f"🎁 {who}: Confirm pressed {presses} times, still waiting for the receipt")
@@ -359,6 +365,13 @@ async def confirm_until_done(engine, client, peer, queue, overview, test, ids, a
             except (ConnectionError, OSError, errors.ServerError):
                 await asyncio.sleep(3)
                 continue
+            except errors.RPCError:
+                errs += 1
+                if errs >= 30:
+                    raise
+                await asyncio.sleep(3)
+                continue
+            errs = 0
             if current is not None and is_receipt(current.raw_text):
                 return
             if not has_button(current, "confirm"):
@@ -472,8 +485,7 @@ async def send_batch(engine, acc, batch, peer, reply_to, levels, ctx, todo):
         try:
             await gift_one(engine, aid, peer, reply_to, batch, levels)
         except errors.FloodWaitError as e:
-            engine.on_flood(aid, e.seconds)
-            skip_flooded(engine, name, len(batch) + len(todo))
+            engine.on_flood(aid, e.seconds)     # still pending: given when the account is free again
             return "stop"
         except GiftMissing as e:
             gone = e.ids(batch) or (batch if len(batch) == 1 else [])
@@ -483,7 +495,7 @@ async def send_batch(engine, acc, batch, peer, reply_to, levels, ctx, todo):
             for item in gone:
                 record_missing(engine, ctx, acc, item)
             stats["missing"] = stats.get("missing", 0) + len(gone)
-            engine.log(f"🎁 {name}: {label_of(gone)} not in this account's harem; marked SOLD")
+            engine.log(f"🎁 {name}: {label_of(gone)} not in this account's harem; marked NOT FOUND")
             todo.extendleft(reversed([i for i in batch if i not in gone]))
             return "retry"
         except GiftRefused as e:
@@ -491,13 +503,13 @@ async def send_batch(engine, acc, batch, peer, reply_to, levels, ctx, todo):
                 return await one_by_one(engine, acc, batch, peer, reply_to, levels, ctx, todo, str(e))
             engine.log(f"🎁 {name}: {label} ← bot: {e}")
             if any(w in parsing.normalize(str(e)) for w in ("spam", "ignor", "too fast")):
-                stats["failed"] = stats.get("failed", 0) + len(batch)
+                fail(stats, len(batch), "ربات بازی رد کرد")
                 return "stop"
         except GiftUnsure:
             # The bot may or may not have given them away: going on could send the same command twice.
             engine.log(f"🎁 {name}: {label} ← the deal closed without a receipt; this account stops here. "
                        f"Run gifting again later: characters that were given are skipped automatically")
-            stats["failed"] = stats.get("failed", 0) + len(batch)
+            fail(stats, len(batch), "معامله بدون رسید")
             stats["unsure"] = stats.get("unsure", 0) + len(batch)
             return "stop"
         except asyncio.TimeoutError:
@@ -505,12 +517,12 @@ async def send_batch(engine, acc, batch, peer, reply_to, levels, ctx, todo):
             if attempt == 1:
                 await asyncio.sleep(5)      # nothing was confirmed, so the same gift may be asked once more
                 continue
-            stats["failed"] = stats.get("failed", 0) + len(batch)
+            fail(stats, len(batch), "ربات بازی جواب نداد")
             return "stop"
         except (errors.UserBannedInChannelError, errors.ChatWriteForbiddenError,
                 errors.PeerFloodError, errors.ChannelPrivateError) as e:
             engine.log(f"🎁 {name}: {type(e).__name__}; skipping the rest of this account")
-            stats["failed"] = stats.get("failed", 0) + len(batch)
+            fail(stats, len(batch), type(e).__name__)
             return "stop"
         except errors.RPCError as e:
             engine.log(f"🎁 {name}: {label} ← {type(e).__name__}")
@@ -521,7 +533,7 @@ async def send_batch(engine, acc, batch, peer, reply_to, levels, ctx, todo):
             for item in batch:
                 record_done(engine, ctx, acc, item)      # the archive is edited in the background
             return "ok"
-        stats["failed"] = stats.get("failed", 0) + len(batch)
+        fail(stats, len(batch), "ربات بازی رد کرد")
         return "fail"
     return "fail"
 
@@ -543,10 +555,12 @@ async def one_by_one(engine, acc, batch, peer, reply_to, levels, ctx, todo, why)
     return "ok" if good else "fail"
 
 
-def skip_flooded(engine, name, left):
-    """An account in FloodWait is never waited for: its characters stay pending for the next run."""
-    engine.gift_stats["skipped"] = engine.gift_stats.get("skipped", 0) + left
-    engine.log(f"🎁 {name}: in FloodWait; skipped ({left} characters stay for the next run)")
+def fail(stats, count, why):
+    """Count characters that were not given, with the reason shown in the panel."""
+    if count > 0:
+        stats["failed"] = stats.get("failed", 0) + count
+        why_map = stats.setdefault("why", {})
+        why_map[why] = why_map.get(why, 0) + count
 
 
 async def gift_account(engine, acc, items, peer, reply_to, levels, ctx):
@@ -555,15 +569,20 @@ async def gift_account(engine, acc, items, peer, reply_to, levels, ctx):
     size = max(1, ctx.get("batch", BATCH))
     todo, streak = deque(items), 0
     while todo:
+        if engine.flooded(aid):
+            engine.log(f"🎁 {name}: in FloodWait; set aside, a new group is made when it is free")
+            return
         if streak >= MAX_STREAK:
             engine.log(f"🎁 {name}: {MAX_STREAK} errors in a row; moving to the next account")
-            return
-        if engine.flooded(aid):
-            skip_flooded(engine, name, len(todo))
+            fail(engine.gift_stats, len(todo), "خطای پشت‌سرهم")
             return
         batch = take_batch(todo, size)
         outcome = await send_batch(engine, acc, batch, peer, reply_to, levels, ctx, todo)
         if outcome == "stop":
+            if not engine.flooded(aid):
+                fail(engine.gift_stats, len(todo), "اکانت متوقف شد")
+            else:
+                engine.log(f"🎁 {name}: in FloodWait; set aside, a new group is made when it is free")
             return
         if outcome == "fail":
             streak += 1
@@ -576,7 +595,7 @@ async def run(engine, levels):
     """The whole job: archive sync, a temporary group with only the holding accounts, several accounts
     gifting side by side, and the group deleted DELETE_AFTER seconds after the last gift."""
     stats = engine.gift_stats
-    room, workers, ctx = None, [], None
+    workers, ctx = [], None
     try:
         owner, _ = engine.owner()
         dest = next(iter(engine.db.rows("SELECT * FROM accounts WHERE tg_id=?", (GOD,))), None)
@@ -600,55 +619,71 @@ async def run(engine, levels):
             items = pending_items(engine.db, acc["id"], levels)
             if not items:
                 continue
-            if engine.flooded(acc["id"]):
-                skip_flooded(engine, acc["name"], len(items))
-                continue
             plan.append((acc, items))
         plan.sort(key=lambda p: -len(p[1]))
         stats.update(total=sum(len(i) for _, i in plan), batch=BATCH)
         if not plan:
             stats.update(state="Finished")
-            engine.log("🎁 Every account with these levels is in FloodWait" if stats.get("skipped")
-                       else "🎁 Nothing to gift for these levels")
+            engine.log("🎁 Nothing to gift for these levels")
             return
         ctx = await edit_ctx(engine, recipient, name)
         ctx["batch"] = brain.batch(engine, BATCH)       # the brain widens the batch when Telegram is calm
         stats["batch"] = ctx["batch"]
-        # only the accounts that hold one of these characters join the group
-        room = await giftroom.open_room(engine, stats, recipient, owner, [a["id"] for a, _ in plan])
-        stats["state"] = "Sending"
-        engine.log(f"🎁 Gift run started for {', '.join(sorted(levels))}: {stats['total']} characters from "
-                   f"{len(plan)} accounts, {PARALLEL} accounts at a time")
         workers = start_editors(engine, ctx)
-        gate = asyncio.Semaphore(PARALLEL)
+        counts = {a["id"]: len(i) for a, i in plan}
 
-        async def lane(acc, items):
+        def has_left(acc):
+            return not engine.cleaning(acc["id"]) and bool(pending_items(engine.db, acc["id"], levels))
+
+        async def open_room(accs):
+            # only the accounts that hold one of these characters join the group
+            room = await giftroom.open_room(engine, stats, recipient, owner, [a["id"] for a in accs])
+            room.keep, room.last = False, 0.0
+            stats["state"] = "Sending"
+            return room
+
+        async def serve(acc, room):
+            items = pending_items(engine.db, acc["id"], levels)
             peer = room.peers.get(acc["id"])
             if peer is None:
-                engine.log(f"🎁 {acc['name']}: could not join the gift group; skipped")
-                stats["failed"] = stats.get("failed", 0) + len(items)
+                if not engine.flooded(acc["id"]):
+                    engine.log(f"🎁 {acc['name']}: could not join the gift group; skipped")
+                    fail(stats, len(items), "وارد گروه گیفت نشد")
                 return
-            async with gate:
-                stats["account"] = acc["name"]
-                try:
-                    await gift_account(engine, acc, items, peer, room.anchor, levels, ctx)
-                except Exception as e:
-                    engine.log(f"🎁 {acc['name']}: {type(e).__name__}: {e}")
+            stats["account"] = acc["name"]
+            unsure = stats.get("unsure", 0)
+            try:
+                await gift_account(engine, acc, items, peer, room.anchor, levels, ctx)
+            except errors.FloodWaitError as e:
+                engine.on_flood(acc["id"], e.seconds)
+            except Exception as e:
+                engine.log(f"🎁 {acc['name']}: {type(e).__name__}: {e}")
+                fail(stats, len(pending_items(engine.db, acc["id"], levels)), type(e).__name__)
+            room.keep = room.keep or stats.get("unsure", 0) > unsure
+            room.last = time.monotonic()
 
-        await asyncio.gather(*(lane(acc, items) for acc, items in plan))
-        if not stats.get("unsure"):
-            since = time.monotonic() - stats.get("last_gift", 0)
-            await asyncio.sleep(max(0, DELETE_AFTER - since))
+        def waiting_for(count, seconds):
+            stats["waiting"] = count
+            if seconds:
+                stats.update(state=f"Waiting for FloodWait ({seconds}s)", current="", account="")
+
+        async def close(room, at_once=False):
+            if room.keep:
+                engine.log("🎁 The gift group is kept: check the deals without a receipt by hand")
+                return
+            if not at_once:
+                await asyncio.sleep(max(0, DELETE_AFTER - (time.monotonic() - room.last)))
             await room.delete(engine)
-        else:
-            engine.log("🎁 The gift group is kept: check the deals without a receipt by hand")
-        room = None
+
+        engine.log(f"🎁 Gift run started for {', '.join(sorted(levels))}: {stats['total']} characters from "
+                   f"{len(counts)} accounts, {PARALLEL} accounts at a time")
+        await waves.run(engine, [a for a, _ in plan], PARALLEL, open_room, serve, has_left, waiting_for, close)
         stats["state"] = "Finishing archive edits"
         await stop_editors(workers, ctx)
         workers = []
         stats.update(state="Finished", current="", account="")
         engine.log(f"🎁 Gift run ended for {', '.join(sorted(levels))}: {stats.get('done', 0)} succeeded, "
-                   f"{stats.get('failed', 0)} failed, {stats.get('missing', 0)} marked SOLD (not in harem)")
+                   f"{stats.get('failed', 0)} failed, {stats.get('missing', 0)} marked NOT FOUND (not in harem)")
     except asyncio.CancelledError:
         stats.update(state="Cancelled", current="")
         engine.log("🎁 Gifting cancelled")
@@ -660,5 +695,3 @@ async def run(engine, levels):
         for w in workers:
             w.cancel()
         await asyncio.gather(*workers, return_exceptions=True)
-        if room is not None and not stats.get("unsure"):
-            await room.delete(engine)

@@ -21,7 +21,7 @@ tagged SOLD (the same edit the group gift run makes).
 import asyncio
 import random
 import time
-from collections import Counter
+from collections import Counter, deque
 
 from flask import jsonify, request
 from telethon import errors, utils
@@ -31,6 +31,7 @@ import brain
 import gifts
 import joins
 import parsing
+import waves
 
 DEFAULT_TARGET = 338266658      # @iHobit
 
@@ -156,12 +157,6 @@ async def start(engine, data):
         srcs.append((acc, ids))
     if not srcs:
         raise ValueError("هیچ اکانت فرستنده‌ای باقی نماند")
-    flooded = [a["name"] for a, _ in srcs if engine.flooded(a["id"])]
-    srcs = [(a, i) for a, i in srcs if not engine.flooded(a["id"])]
-    if flooded:
-        engine.log(f"🕶 در FloodWait هستند و رد شدند: {'، '.join(flooded)}")
-    if not srcs:
-        raise ValueError("همهٔ اکانت‌های فرستنده در FloodWait هستند")
     names = [a["name"] for a, _ in srcs]
     label = names[0] if len(names) == 1 else f"{names[0]} + {len(names) - 1} اکانت دیگر"
     total = sum(len(i) for _, i in srcs)
@@ -334,7 +329,7 @@ async def hand_over(engine, job, acc, peer, anchor_id, item):
             engine.log(f"🕶 {acc['name']}: FloodWait {e.seconds}s؛ بقیهٔ این اکانت رد شد")
             return "stop"
         except gifts.GiftMissing:
-            engine.log(f"🕶 {acc['name']}: {item['name'] or item['char_id']} در حرم این اکانت نیست؛ SOLD شد")
+            engine.log(f"🕶 {acc['name']}: {item['name'] or item['char_id']} در حرم این اکانت نیست؛ NOT FOUND شد")
             return "miss"
         except gifts.GiftUnsure:
             engine.log(f"🕶 {acc['name']}: {item['name'] or item['char_id']} ← Confirm زده شد ولی رسید نیامد؛ "
@@ -367,11 +362,11 @@ async def hand_over(engine, job, acc, peer, anchor_id, item):
 
 
 async def run(engine, srcs, dst):
-    job, maker, channel, keep = engine.market, None, None, False
-    workers, ctx, last = [], None, 0.0
+    job = engine.market
+    workers, ctx = [], None
     try:
-        clients = {}
-        plan = []
+        import giftroom      # here, not at the top: giftroom imports this module
+        clients, plan = {}, []
 
         async def up(acc, ids):
             try:
@@ -385,64 +380,69 @@ async def run(engine, srcs, dst):
         if not plan:
             raise ValueError("هیچ اکانت فرستنده‌ای آنلاین نشد")
         clients[dst["id"]] = await online(engine, dst["id"])
-        # only the first source and the destination build the group; the other sources join it
-        first = plan[0][0]["id"]
-        party = {first: clients[first], dst["id"]: clients[dst["id"]]}
-        maker, channel, views = await make_group(engine, job, party, [first, dst["id"]])
-        import giftroom      # here, not at the top: giftroom imports this module
-        chat = views[maker]
-        link = (await maker(functions.messages.ExportChatInviteRequest(utils.get_input_peer(chat)))).link
-        inside = await giftroom.join_all(engine, job, maker, channel, chat,
-                                         link.rsplit("/", 1)[-1].lstrip("+"), views,
-                                         [a["id"] for a, _ in plan])
-        for acc, ids in plan:
-            if acc["id"] not in inside:
-                job["total"] -= len(ids)
-        plan = [(a, i) for a, i in plan if a["id"] in inside]
-        peer_dst = utils.get_input_peer(views[clients[dst["id"]]])
-        anchor = await clients[dst["id"]].send_message(peer_dst, "🎁")
+        left = {a["id"]: deque(ids) for a, ids in plan}
         ctx = await gifts.edit_ctx(engine, dst["tg_id"], dst["name"])
         workers = gifts.start_editors(engine, ctx)
-        gate = asyncio.Semaphore(gifts.PARALLEL)
 
-        async def lane(acc, ids):
-            nonlocal last
-            async with gate:
-                peer = utils.get_input_peer(views[clients[acc["id"]]])
-                for k, cid in enumerate(ids):
-                    if engine.flooded(acc["id"]):
-                        engine.log(f"🕶 {acc['name']}: در FloodWait است؛ بقیهٔ این اکانت رد شد")
-                        job["total"] -= len(ids) - k
-                        break
-                    rows = engine.db.rows("SELECT id,name,char_id,rarity,anime FROM history WHERE account_id=? "
-                                          "AND char_id=? AND COALESCE(gifted,0)=0 ORDER BY id LIMIT 1",
-                                          (acc["id"], cid))
-                    item = rows[0] if rows else dict(id=-1, name="", char_id=cid, rarity="", anime="")
-                    job["state"] = f"گیفت {item['name'] or cid} ({acc['name']})"
-                    outcome = await hand_over(engine, job, acc, peer, anchor.id, item)
-                    if outcome == "ok":
-                        last = time.monotonic()
-                        job["done"] += 1
-                        gifts.record_done(engine, ctx, acc, item)
-                        engine.log(f"🕶 {acc['name']} → {dst['name']}: {item['name'] or '?'} (ID {cid}) GIFTED")
-                    elif outcome == "miss":
-                        job["fail"] = job.get("fail", 0) + 1
-                        gifts.record_missing(engine, ctx, acc, item)
-                    elif outcome != "unsure":       # unsure is counted on its own
-                        job["fail"] = job.get("fail", 0) + 1
-                        if outcome == "stop":       # this account cannot gift for now: its rest is skipped
-                            rest = len(ids) - k - 1
-                            job["fail"] += rest
-                            job["total"] -= rest
-                            break
-                    if k + 1 < len(ids):
-                        await brain.nap(engine, *gifts.PAUSE)
+        async def open_room(accs):
+            # only the first source and the destination build the group; the other sources join it
+            room = await giftroom.open_room(engine, job, dst["tg_id"], accs[0], [a["id"] for a in accs], title=None)
+            room.keep, room.last = False, 0.0
+            return room
 
-        await asyncio.gather(*(lane(acc, ids) for acc, ids in plan))
+        async def serve(acc, room):
+            aid, ids = acc["id"], left[acc["id"]]
+            peer = room.peers.get(aid)
+            if peer is None:
+                if not engine.flooded(aid):
+                    engine.log(f"🕶 {acc['name']}: وارد گروه نشد؛ رد شد")
+                    job["fail"] = job.get("fail", 0) + len(ids)
+                    ids.clear()
+                return
+            while ids and not engine.flooded(aid):
+                cid = ids.popleft()
+                rows = engine.db.rows("SELECT id,name,char_id,rarity,anime FROM history WHERE account_id=? "
+                                      "AND char_id=? AND COALESCE(gifted,0)=0 ORDER BY id LIMIT 1", (aid, cid))
+                item = rows[0] if rows else dict(id=-1, name="", char_id=cid, rarity="", anime="")
+                job["state"] = f"گیفت {item['name'] or cid} ({acc['name']})"
+                outcome = await hand_over(engine, job, acc, peer, room.anchor, item)
+                if outcome == "ok":
+                    job["done"] += 1
+                    gifts.record_done(engine, ctx, acc, item)
+                    engine.log(f"🕶 {acc['name']} → {dst['name']}: {item['name'] or '?'} (ID {cid}) GIFTED")
+                elif outcome == "miss":
+                    job["fail"] = job.get("fail", 0) + 1
+                    gifts.record_missing(engine, ctx, acc, item)
+                elif outcome == "unsure":       # counted on its own
+                    room.keep = True
+                elif outcome == "stop" and engine.flooded(aid):
+                    ids.appendleft(cid)         # not given: stays for the group after the FloodWait
+                else:
+                    job["fail"] = job.get("fail", 0) + 1
+                    if outcome == "stop":       # this account cannot gift for now: its rest is skipped
+                        job["fail"] += len(ids)
+                        ids.clear()
+                room.last = time.monotonic()
+                if ids:
+                    await brain.nap(engine, *gifts.PAUSE)
+
+        def waiting_for(count, seconds):
+            job["waiting"] = count
+            if seconds:
+                job["state"] = f"منتظر پایان FloodWait: {count} اکانت ({seconds} ثانیه)"
+
+        async def close(room, at_once=False):
+            if room.keep:
+                return
+            if not at_once and room.last:
+                await asyncio.sleep(max(0, gifts.DELETE_AFTER - (time.monotonic() - room.last)))
+            await room.delete(engine)
+
+        await waves.run(engine, [a for a, _ in plan], gifts.PARALLEL, open_room, serve,
+                        lambda a: bool(left[a["id"]]), waiting_for, close)
         unsure = job.get("unsure", 0)
         job["state"] = "تمام شد" if not unsure else f"تمام شد ({unsure} نامشخص)"
         if unsure:
-            keep = True     # a Confirm without receipt: the group stays so it can be checked by hand
             job["error"] = (f"{unsure} کاراکتر بعد از Confirm رسیدی نیامد؛ معلوم نیست گیفت شدند یا نه. "
                             "گروه موقت برای بررسی باقی ماند")
     except asyncio.CancelledError:
@@ -453,13 +453,6 @@ async def run(engine, srcs, dst):
     except Exception as e:
         job.update(state="ناموفق", error=f"{type(e).__name__}: {e}"[:200])
     finally:
-        if channel is not None and not keep:
-            if last and job["state"] != "لغو شد":
-                await asyncio.sleep(max(0, gifts.DELETE_AFTER - (time.monotonic() - last)))
-            try:
-                await maker(functions.channels.DeleteChannelRequest(channel))
-            except Exception as e:
-                job["error"] = (job.get("error", "") + f" | گروه حذف نشد ({type(e).__name__})").strip(" |")
         if workers:
             await gifts.stop_editors(workers, ctx)
         if job.get("error"):
@@ -522,11 +515,11 @@ def register(app, engine, db, wait):
         base = next((r["base"] for r in rows if r["base"]), "") or parsing.base_name(head.get("name", ""))
         # the variants: the other IDs that carry the same plain name ('【🗿】Boa Hancock' & 'Boa Hancock' ...)
         variants = db.read("SELECT char_id,MAX(name) AS name,MAX(rarity) AS rarity,MAX(anime) AS anime,COUNT(*) AS n,"
-                           "SUM(CASE WHEN COALESCE(gifted,0)>0 THEN 1 ELSE 0 END) AS sold FROM history "
+                           "SUM(CASE WHEN gifted=1 THEN 1 ELSE 0 END) AS sold, SUM(CASE WHEN gifted=2 THEN 1 ELSE 0 END) AS nf FROM history "
                            "WHERE COALESCE(base,'')=? AND base!='' AND char_id!=? AND char_id!='' "
                            "GROUP BY char_id ORDER BY n DESC LIMIT 60", (base, char_id)) if base else []
         related = db.read("SELECT char_id,MAX(name) AS name,MAX(rarity) AS rarity,MAX(anime) AS anime,COUNT(*) AS n,"
-                          "SUM(CASE WHEN COALESCE(gifted,0)>0 THEN 1 ELSE 0 END) AS sold FROM history "
+                          "SUM(CASE WHEN gifted=1 THEN 1 ELSE 0 END) AS sold, SUM(CASE WHEN gifted=2 THEN 1 ELSE 0 END) AS nf FROM history "
                           "WHERE anime=? AND anime!='' AND char_id!=? AND char_id!='' "
                           "AND (COALESCE(base,'')='' OR COALESCE(base,'')!=?) "
                           "GROUP BY char_id ORDER BY n DESC LIMIT 60",
@@ -553,10 +546,10 @@ def register(app, engine, db, wait):
         variants, holders, rcount, acount, names = {}, {}, {}, {}, Counter()
         for r in rows:
             v = variants.setdefault(r["char_id"], dict(char_id=r["char_id"], name=r["name"] or uname,
-                                                       rarity=r["rarity"], anime=r["anime"], n=0, sold=0))
+                                                       rarity=r["rarity"], anime=r["anime"], n=0, sold=0, nf=0))
             v["n"] += 1
             if r["gifted"]:
-                v["sold"] += 1
+                v["nf" if r["gifted"] == 2 else "sold"] += 1
             if not v["rarity"]:
                 v["rarity"] = r["rarity"]
             if r["name"]:
@@ -578,7 +571,7 @@ def register(app, engine, db, wait):
         # the anime section: the other characters of the same anime (this character's own variants excluded)
         anime_related = db.read(
             "SELECT char_id,MAX(name) AS name,MAX(rarity) AS rarity,MAX(anime) AS anime,COUNT(*) AS n,"
-            "SUM(CASE WHEN COALESCE(gifted,0)>0 THEN 1 ELSE 0 END) AS sold FROM history "
+            "SUM(CASE WHEN gifted=1 THEN 1 ELSE 0 END) AS sold, SUM(CASE WHEN gifted=2 THEN 1 ELSE 0 END) AS nf FROM history "
             "WHERE anime=? AND anime!='' AND COALESCE(base,'')!='' AND COALESCE(base,'')!=? "
             "GROUP BY char_id ORDER BY n DESC LIMIT 60", (anime, b)) if anime and b else []
         return jsonify(name=display, base=b, rarity=top(rcount), anime=anime, catches=len(rows),

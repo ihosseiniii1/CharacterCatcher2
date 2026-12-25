@@ -20,14 +20,14 @@ MAX_WAIT = 300
 
 def of_row(row):
     if row.get("gifted"):
-        return "SOLD"
+        return "NOT FOUND" if row["gifted"] == 2 else "SOLD"
     return "GIFTED" if row.get("moved") else None
 
 
 def holder_tg(msg, info):
     """Telegram id of whoever the message says has the character now (None when it is sold)."""
     who = card.mentions_of(msg)
-    if info["status"] == "SOLD":
+    if info["status"] in ("SOLD", "NOT FOUND"):
         return None
     return who["gifted"] if info["status"] == "GIFTED" else who["catcher"]
 
@@ -118,7 +118,9 @@ def plan(db, items):
         shown = item["status"]
         name, tg = row.get("to_name") or item["to_name"], row.get("to_tg") or item["to_uid"]
         inside = by_tg.get(tg)
-        if row["gifted"]:
+        if row["gifted"] == 2:
+            want = "NOT FOUND"
+        elif row["gifted"]:
             if inside and not row.get("moved") and shown:       # it went to a panel account, not away
                 want = "GIFTED"
                 transfer(db, row["id"], inside, name or inside["name"], tg)

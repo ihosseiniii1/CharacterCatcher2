@@ -67,7 +67,7 @@ button{cursor:pointer}
 .gb:hover{transform:scale(1.07);background:var(--solid)}.gb:active{transform:scale(.95)}
 .soldtag{position:absolute;z-index:4;top:70px;left:16px;padding:5px 15px;border-radius:12px;font-size:13px;font-weight:800;letter-spacing:1px;color:#fff;background:linear-gradient(120deg,#e23a62,#b41d43);box-shadow:0 10px 26px -10px #e23a62cc;pointer-events:none}
 .gb svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.gb[hidden]{display:none}
+.gb[hidden]{display:none}.nftag{position:fixed;inset:0;z-index:3;display:grid;place-items:center;overflow:hidden;background:#be102455;pointer-events:none}.nftag[hidden]{display:none}.nftag span{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) rotate(-30deg);text-align:center;direction:ltr;white-space:nowrap;padding:12px 100vw;font-size:clamp(30px,9vw,64px);font-weight:900;letter-spacing:4px;color:#fff;background:#d3122bdd}
 .nav{position:absolute;top:50%;z-index:3;translate:0 -50%}
 .nav.prev{inset-inline-start:14px}.nav.next{inset-inline-end:14px}
 .tools{position:absolute;z-index:4;inset-inline:0;bottom:112px;margin-inline:auto;width:max-content;display:flex;align-items:center;gap:2px;padding:4px;border-radius:99px;background:var(--surf);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);box-shadow:var(--sh)}
@@ -131,7 +131,7 @@ kbd{font:11px ui-monospace,Menlo,Consolas,monospace;padding:1px 7px;border-radiu
    <span class="count" id="count" aria-live="polite"></span>
    <button class="gb" id="fs" aria-label="تمام‌صفحه" title="تمام‌صفحه (F)"><svg viewBox="0 0 24 24"><path d="M4 9V5.500A1.500 1.500 0 0 1 5.500 4H9M15 4h3.500A1.500 1.500 0 0 1 20 5.500V9M20 15v3.500a1.500 1.500 0 0 1-1.500 1.500H15M9 20H5.500A1.500 1.500 0 0 1 4 18.500V15"/></svg></button>
   </div>
-  <div class="soldtag" id="soldtag" hidden>SOLD</div>
+  <div class="soldtag" id="soldtag" hidden>SOLD</div><div class="nftag" id="nftag" hidden><span>NOT FOUND</span></div>
   <div class="canvas" id="canvas">
    <div class="skel" id="skel"></div>
    <img class="pic" id="pic" alt="" draggable="false">
@@ -210,7 +210,7 @@ function show(i,dir){at=(i+items.length)%items.length;const c=items[at],my=++tok
  document.title=(c.name||'?')+' · Catch Panel';
  const t=tierOf(c.rarity);$('tier').innerHTML=t.text||t.emoji?'<span class="tier '+t.cls+'">'+esc(t.emoji+' '+t.text).trim()+'</span>':'';
  const sd=$('soldtag'),sold=+c.sold||0,tot=+c.n||sold;sd.hidden=!(sold>0);sd.textContent='SOLD'+(tot&&sold<tot?' ×'+fa(sold):'');
- $('idx').textContent=items.length>1?fa(at+1)+' از '+fa(items.length):'';$('count').textContent=items.length>1?fa(at+1)+' / '+fa(items.length):'نمایش کامل';
+ $('nftag').hidden=!(+c.nf>0);$('idx').textContent=items.length>1?fa(at+1)+' از '+fa(items.length):'';$('count').textContent=items.length>1?fa(at+1)+' / '+fa(items.length):'نمایش کامل';
  $('name').textContent=c.name||'؟';$('anime').textContent=c.anime||'';$('anime').hidden=!c.anime;
  const F=(k,v,m)=>v?'<div><span>'+k+'</span><b'+(m?' class="mono"':'')+'>'+esc(v)+'</b></div>':'';
  $('facts').innerHTML=F('شناسه',c.char_id,1)+F('گیرنده',c.account)+F('زمان',c.at?when(c.at):'')+F('تعداد catch',c.n?fa(c.n)+' بار':'')+F('فروخته‌شده',sold?fa(sold)+(tot&&sold<tot?' از '+fa(tot):''):'');

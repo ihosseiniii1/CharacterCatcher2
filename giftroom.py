@@ -67,12 +67,12 @@ class Room:
             engine.log(f"🎁 The gift group was not deleted ({type(e).__name__})")
 
 
-async def open_room(engine, job, recipient, owner, ids):
+async def open_room(engine, job, recipient, owner, ids, title="GIFT"):
     """Make the group, bring in the recipient and the accounts in `ids`, and get the message to reply to."""
     dest = next(iter(engine.db.rows("SELECT * FROM accounts WHERE tg_id=?", (recipient,))), None)
     clients = {owner["id"]: await market.online(engine, owner["id"])}
     clients[dest["id"]] = await market.online(engine, dest["id"])
-    made = await market.make_group(engine, job, clients, list(clients), title="GIFT")
+    made = await market.make_group(engine, job, clients, list(clients), **({"title": title} if title else {}))
     maker, channel, views = made
     room = Room(maker, channel)
     try:

@@ -40,7 +40,7 @@ async def read_archive(client, target):
         items.append(dict(details, uid=status.holder_tg(msg, info) or who["catcher"], catcher=info["catcher"],
                           catcher_uid=who["catcher"], to_uid=who["gifted"], to_name=info["gifted"] or "",
                           status=info["status"], msg=msg, at=msg.date.timestamp(),
-                          gifted=int(info["status"] == "SOLD")))
+                          gifted={"SOLD": 1, "NOT FOUND": 2}.get(info["status"], 0)))
     return items
 
 
