@@ -1120,14 +1120,6 @@ class Engine:
         self.gift_task = asyncio.create_task(gifts.run(self, levels))
         self.gift_task.add_done_callback(lambda _: self.mirror_now.set())     # check the statuses at once
 
-    async def check_gift_link(self):
-        """Read the recipient right when the link is saved; no group has to exist for this."""
-        try:
-            _, name = await gifts.resolve_recipient(self, self.db.settings()["gift_link"])
-            self.log(f"🎁 Gift target saved: {name}")
-        except Exception as e:
-            self.log(f"🎁 The gift link is saved, but its sender cannot be read yet ({e})")
-
     async def cancel_gifts(self):
         if self.gift_task and not self.gift_task.done():
             self.gift_task.cancel()

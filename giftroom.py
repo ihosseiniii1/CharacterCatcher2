@@ -10,7 +10,6 @@ import market
 JOIN_PASSES = 3             # accounts that could not join are tried again this many times in total
 MAX_JOIN_FLOOD = 900        # a longer FloodWait on joining is not waited for
 JOIN_PARALLEL = 6           # accounts joining at the same moment
-RECIPIENT_WAIT = 600        # an outside recipient has this long to join and send a message
 
 
 async def join_all(engine, job, maker, channel, chat, code, views, ids=None):
@@ -72,8 +71,7 @@ async def open_room(engine, job, recipient, owner, ids):
     """Make the group, bring in the recipient and the accounts in `ids`, and get the message to reply to."""
     dest = next(iter(engine.db.rows("SELECT * FROM accounts WHERE tg_id=?", (recipient,))), None)
     clients = {owner["id"]: await market.online(engine, owner["id"])}
-    if dest:
-        clients[dest["id"]] = await market.online(engine, dest["id"])
+    clients[dest["id"]] = await market.online(engine, dest["id"])
     made = await market.make_group(engine, job, clients, list(clients), title="GIFT")
     maker, channel, views = made
     room = Room(maker, channel)
@@ -82,31 +80,9 @@ async def open_room(engine, job, recipient, owner, ids):
         link = (await maker(functions.messages.ExportChatInviteRequest(utils.get_input_peer(chat)))).link
         code = link.rsplit("/", 1)[-1].lstrip("+")
         room.peers = await join_all(engine, job, maker, channel, chat, code, views, ids)
-        if dest:
-            client = clients[dest["id"]]
-            room.anchor = (await client.send_message(utils.get_input_peer(views[client]), "🎁")).id
-        else:
-            room.anchor = await outside_recipient(engine, job, maker, chat, link, recipient)
+        client = clients[dest["id"]]
+        room.anchor = (await client.send_message(utils.get_input_peer(views[client]), "🎁")).id
     except BaseException:
         await room.delete(engine)
         raise
     return room
-
-
-async def outside_recipient(engine, job, maker, chat, link, recipient):
-    """The recipient is not a panel account: send them the link and wait for one message of theirs."""
-    job["state"] = "منتظر پیام گیرنده در گروه گیفت"
-    engine.log(f"🎁 The recipient is not in the panel. They must join {link} and send any message "
-               f"(within {RECIPIENT_WAIT // 60} minutes)")
-    peer = utils.get_input_peer(chat)
-    try:
-        await maker.send_message(await maker.get_input_entity(recipient),
-                                 f"برای دریافت گیفت وارد این گروه شو و یک پیام بفرست:\n{link}")
-    except Exception as e:
-        engine.log(f"🎁 The link could not be sent to the recipient ({type(e).__name__}); send it yourself")
-    for _ in range(RECIPIENT_WAIT):
-        for msg in await maker.get_messages(peer, limit=50):
-            if msg.sender_id == recipient and not msg.action:
-                return msg.id
-        await asyncio.sleep(1)
-    raise ValueError("The recipient did not send a message in the gift group")

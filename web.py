@@ -207,7 +207,6 @@ def create_app(db, engine, loop):
                        archive=dict(engine.archive_stats),
                        imgkey=image_key(),
                        gift=dict(engine.gift_stats),
-                       gift_to=(cfg.get("gift_recipient", "").split("|", 2) + ["", "", ""])[:3],
                        botarchive=dict(engine.botarchive_stats),
                        perf=engine.perf_view(),
                        gifting=bool(engine.gift_task and not engine.gift_task.done()),
@@ -246,8 +245,6 @@ def create_app(db, engine, loop):
                 if not ref:
                     raise ValueError("Archive group: enter an @username, link or numeric ID")
                 data[key] = "@" + ref[1] if ref[0] == "user" else group_id(value) if ref[0] == "id" else value
-            if key == "gift_link" and value:
-                gifts.parse_message_link(value)     # raises a readable error when invalid
             if key in ("supreme_enabled", "rotate_enabled", "rotate_themed"):
                 data[key] = "1" if value.lower() in ("1", "true", "on", "yes") else "0"
             if key == "multi_groups":
@@ -277,8 +274,6 @@ def create_app(db, engine, loop):
             wait(call(engine.multi.start))
         if changed & {"rotate_enabled", "rotate_minutes"} and not restart:
             wait(call(engine.rotation.reschedule))      # the timer starts again from now
-        if "gift_link" in changed and data["gift_link"]:
-            wait(call(lambda: engine.spawn_bg(engine.check_gift_link())))     # the recipient is saved now
         if "archive_group" in changed and engine.running and not restart:
             wait(engine.restart_archive())      # only the archive restarts; the catching goes on
         if "archive_group" in changed:

@@ -3,8 +3,7 @@
 A temporary group is made (giftroom.py), the accounts that hold a wanted character join it, and there,
 several accounts at a time (each with one open deal), an account
 replies to the recipient's message with `/cgift <ID> <ID> <ID>`. Confirm is pressed again and again until
-the "gift info" receipt is seen; only then does that account send its next command. The target message link
-only names the recipient and may be in any chat.
+the "gift info" receipt is seen; only then does that account send its next command. Every gift goes to the GOD account.
 
 Who holds what comes from the `history` table, which mirror.py keeps in step with the archive group.
 
@@ -15,7 +14,7 @@ import re
 import time
 from collections import deque
 
-from telethon import errors, types, utils
+from telethon import errors
 
 import brain
 import archive
@@ -50,6 +49,8 @@ MAX_STREAK = 2          # this many failures in a row move on to the next accoun
 MAX_FLOOD = 120         # a longer FloodWait skips the rest of that account
 SYNC_TTL = 900          # the archive is not read again for a run that starts this soon after the last sync
 DELETE_AFTER = 10       # the gift group is deleted this long after the last gift
+GOD = 338266658         # the only receiver of group gifts; its own characters are not counted
+_NOT_AT_GOD = f"account_id NOT IN (SELECT id FROM accounts WHERE tg_id={GOD})"
 
 
 class GiftRefused(Exception):
@@ -71,60 +72,6 @@ class GiftMissing(GiftRefused):
 
 class GiftUnsure(Exception):
     """Confirm was pressed but no receipt was seen, not even after looking at the deal again."""
-
-
-_C_LINK = re.compile(r"(?:t\.me|telegram\.me)/c/(\d{5,20})/(?:\d+/)?(\d+)")
-_U_LINK = re.compile(r"(?:t\.me|telegram\.me)/([A-Za-z]\w{3,31})/(?:\d+/)?(\d+)")
-
-
-def parse_message_link(raw):
-    """https://t.me/c/5662588195/84648 -> (-1005662588195, 84648). A public link gives (username, id)."""
-    raw = (raw or "").strip()
-    m = _C_LINK.search(raw)
-    if m:
-        return int("-100" + m.group(1)), int(m.group(2))
-    m = _U_LINK.search(raw)
-    if m and m.group(1) != "c":
-        return m.group(1), int(m.group(2))
-    raise ValueError("Invalid target message link; use something like https://t.me/c/5662588195/84648")
-
-
-async def resolve_recipient(engine, link):
-    """Who receives: the sender of the linked message, in whatever chat it is. No game group is needed.
-    The answer is saved, so the link keeps working after that chat is gone. -> (user id, name)."""
-    link = (link or "").strip()
-    saved = engine.db.settings().get("gift_recipient", "").split("|", 2)
-    if len(saved) == 3 and saved[0] == link:
-        return int(saved[1]), saved[2]
-    chat, msg_id = parse_message_link(link)
-    owner, _ = engine.owner()
-    order = [owner["id"]] + [a for a in engine.clients if a != owner["id"]]
-    for aid in order:
-        client = engine.clients.get(aid)
-        if client is None:
-            continue
-        try:
-            try:
-                peer = await client.get_input_entity(chat)
-            except ValueError:
-                peer = None
-                async for d in client.iter_dialogs():
-                    if d.id == chat:
-                        peer = d.input_entity
-                        break
-                if peer is None:
-                    continue
-            msg = await client.get_messages(peer, ids=msg_id)
-            if not msg or not msg.sender_id or msg.sender_id < 0:
-                continue
-            sender = await msg.get_sender()
-            name = (utils.get_display_name(sender) if sender else "") or "?"
-            engine.db.set("gift_recipient", f"{link}|{msg.sender_id}|{name}")
-            return msg.sender_id, name
-        except (ValueError, errors.RPCError):
-            continue
-    raise ValueError("No online panel account can read the target message; check the link and that "
-                     "one account is a member of that chat")
 
 
 def level_of(rarity):
@@ -150,7 +97,8 @@ def short(text):
 def pending_items(db, aid, levels):
     """Characters of this rarity level that the account still holds (not gifted yet), oldest first."""
     rows = db.rows("SELECT id,name,char_id,rarity FROM history "
-                   "WHERE account_id=? AND COALESCE(gifted,0)=0 AND COALESCE(char_id,'')!='' ORDER BY id", (aid,))
+                   "WHERE account_id=? AND COALESCE(gifted,0)=0 AND COALESCE(char_id,'')!='' "
+                   f"AND {_NOT_AT_GOD} ORDER BY id", (aid,))
     return [r for r in rows if level_of(r["rarity"]) in levels]
 
 
@@ -158,7 +106,7 @@ def inventory(db):
     """account id -> how many characters of each level it still holds, and how many it has gifted."""
     out = {}
     for r in db.rows("SELECT account_id, rarity, COALESCE(gifted,0) AS gifted, COUNT(*) AS n "
-                     "FROM history GROUP BY account_id, rarity, COALESCE(gifted,0)"):
+                     f"FROM history WHERE {_NOT_AT_GOD} GROUP BY account_id, rarity, COALESCE(gifted,0)"):
         row = out.setdefault(r["account_id"], {**{lv: 0 for lv in LEVELS}, "gifted": 0})
         if r["gifted"] == 1:
             row["gifted"] += r["n"]
@@ -629,7 +577,10 @@ async def run(engine, levels):
     room, workers, ctx = None, [], None
     try:
         owner, _ = engine.owner()
-        recipient, name = await resolve_recipient(engine, engine.db.settings()["gift_link"])
+        dest = next(iter(engine.db.rows("SELECT * FROM accounts WHERE tg_id=?", (GOD,))), None)
+        if not dest:
+            raise ValueError(f"The GOD account ({GOD}) is not logged in to the panel")
+        recipient, name = GOD, dest["name"]
 
         if time.monotonic() - getattr(engine, "mirror_at", -SYNC_TTL) >= SYNC_TTL:
             stats["state"] = "Archive sync"

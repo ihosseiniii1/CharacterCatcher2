@@ -16,7 +16,6 @@ DEFAULTS = {
     "backup_bot": "Sik_waifu_bot",   # asked when the helper bot does not know the character; empty = off
     "keep_list": "",
     "archive_group": "https://t.me/+58MGTaE5c5k2MzA0",   # CCT ARCHIVE: every caught character is sent here; empty = off
-    "gift_link": "https://t.me/c/5662588195/84648",       # /cgift is sent as a reply to this message
     "owner_wanted": "robin\nnico robin\nnami\nboa hancock",   # legendary names the owner catches itself
     "helper_timeout": "8",
     "result_timeout": "10",
