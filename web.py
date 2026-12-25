@@ -420,10 +420,11 @@ def create_app(db, engine, loop):
             "SELECT COALESCE(char_id,'') AS char_id, MAX(name) AS name, MAX(rarity) AS rarity, "
             "MAX(anime) AS anime, MAX(COALESCE(base,'')) AS base, COUNT(*) AS n, "
             "SUM(CASE WHEN COALESCE(gifted,0)>0 THEN 1 ELSE 0 END) AS sold FROM history "
-            "WHERE (?!='' AND char_id=?) OR (?!='' AND char_id LIKE ? ESCAPE '\\\\') OR name LIKE ? ESCAPE '\\\\' "
+            "WHERE (?!='' AND char_id=?) OR (?!='' AND char_id LIKE ? ESCAPE '\\') OR name LIKE ? ESCAPE '\\' "
+            "OR base LIKE ? ESCAPE '\\' "
             "GROUP BY CASE WHEN COALESCE(char_id,'')!='' THEN char_id ELSE name END "
             "ORDER BY MAX(CASE WHEN char_id=? THEN 1 ELSE 0 END) DESC, name COLLATE NOCASE LIMIT 120",
-            (exact, exact, exact, esc(exact) + "%", "%" + esc(q) + "%", exact))
+            (exact, exact, exact, esc(exact) + "%", "%" + esc(q) + "%", "%" + esc(q.casefold()) + "%", exact))
         for r in rows:
             r["img"] = bool(r["char_id"])
         return jsonify(characters=rows)

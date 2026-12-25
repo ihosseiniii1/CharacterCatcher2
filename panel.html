@@ -1071,7 +1071,7 @@ function colGrid(){const g=$('#cgrid'),m=$('#cmore');if(!g)return;let more=false
  if(col.view==='list'){if(!col.list){g.innerHTML=col.err?'':SKG();m.innerHTML='';return}
   const s=col.aq.trim().toLowerCase();let l=col.list.filter(a=>!s||a.anime.toLowerCase().includes(s));if(col.sort==='name')l=l.slice().sort((a,b)=>a.anime.localeCompare(b.anime));
   more=l.length>col.lim;g.className='acards';
-  g.innerHTML=l.slice(0,col.lim).map(a=>'<button class="acard" data-a="aopen" data-name="'+esc(a.anime)+'"><b>'+esc(a.anime)+'</b><small>'+fa(a.chars)+' کاراکتر · '+fa(a.catches)+' بار گرفته‌شده</small></button>').join('')||(s&&col.sr&&col.sr.length?'':'<div class="empty" style="grid-column:1/-1">انیمه‌ای پیدا نشد. فقط کاراکترهای ثبت‌شده در تاریخچه‌ی catch نمایش داده می‌شوند.</div>');
+  g.innerHTML=l.slice(0,col.lim).map(a=>'<button class="acard" data-a="aopen" data-name="'+esc(a.anime)+'"><b>'+esc(a.anime)+'</b><small>'+fa(a.chars)+' کاراکتر · '+fa(a.catches)+' بار گرفته‌شده</small></button>').join('')||(s&&col.sr&&col.sr.length?'':'<div class="empty" style="grid-column:1/-1">انیمه یا کاراکتری پیدا نشد. فقط کاراکترهای ثبت‌شده در تاریخچه‌ی catch نمایش داده می‌شوند.</div>');
   m.innerHTML=more?'<p style="text-align:center"><button class="btn" data-a="amore">نمایش بیشتر ('+fa(l.length-col.lim)+')</button></p>':'';observe();return}
  if(!col.chars){g.innerHTML=col.err?'':SKG();m.innerHTML='';return}
  const s=col.cq.trim().toLowerCase(),l=col.chars.filter(c=>(col.rar==='all'||(c.rarity||'?')===col.rar)&&(!s||(c.name+' '+c.char_id).toLowerCase().includes(s)));
@@ -1080,8 +1080,8 @@ function colGrid(){const g=$('#cgrid'),m=$('#cmore');if(!g)return;let more=false
  m.innerHTML=more?'<p style="text-align:center"><button class="btn" data-a="cmore">نمایش بیشتر ('+fa(l.length-col.clim)+')</button></p>':'';observe()}
 function colSearch(){clearTimeout(col.st);const q=col.aq.trim();
  if(!q||(!/^[0-9۰-۹]+$/.test(q)&&q.length<2)){col.sr=null;col.sq='';csearchRender();return}
- col.st=setTimeout(async()=>{col.sq=q;let r=[];try{r=(await api('/api/characters/search?q='+encodeURIComponent(q))).characters}catch(e){if(e.message==='401')return}
-  if(col.sq!==q)return;col.sr=r;csearchRender()},300)}
+ col.st=setTimeout(async()=>{col.sq=q;let r=[],bad='';try{r=(await api('/api/characters/search?q='+encodeURIComponent(q))).characters}catch(e){if(e.message==='401')return;bad=e.message}
+  if(col.sq!==q)return;if(bad)toast('جستجو انجام نشد: '+bad,1);col.sr=r;csearchRender();colGrid()},200)}
 function csearchRender(){const b=$('#csearch');if(!b)return;
  if(col.view!=='list'||!col.sr||!col.sr.length){b.innerHTML='';return}
  col.shown=col.sr;
