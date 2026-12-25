@@ -20,6 +20,8 @@ Run:  pip install -r requirements.txt && python app.py
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import html
 import logging
 import os
@@ -124,6 +126,12 @@ def web_token(new: bool = False) -> str:
     return token
 
 
+def image_key() -> str:
+    """The same picture key the panel derives from the token (web.py); it unlocks /img, /view and /viewer."""
+    token = RT.db.settings().get("web_token", "")
+    return hmac.new(token.encode(), b"char-image", hashlib.sha256).hexdigest()[:32] if token else ""
+
+
 def esc(s: Any) -> str:
     return html.escape(str(s), quote=False)
 
@@ -186,8 +194,8 @@ def main_buttons() -> list:
     if not RT.engine.owner_online():
         return [[B("👑 Log in owner account", "login")], [B("🔄 Refresh", "nav:main")]]
     return [[B("➕ Add account", "login")],
-            [B("🌐 Web panel", "web"), B("🔑 New link", "newlink")],
-            [B("🔄 Refresh", "nav:main")]]
+            [B("🌐 Web panel", "web"), B("👁 Viewer link", "viewlink")],
+            [B("🔑 New link", "newlink"), B("🔄 Refresh", "nav:main")]]
 
 
 async def edit(event, text: str, buttons=None) -> None:
@@ -371,6 +379,22 @@ async def route_cb(event, data: str) -> Optional[str]:
                             "(port 8080), then redeploy.")
         await edit(event, head("🌐 Web panel") + link, MENU)
         return "New link created" if data == "newlink" else None
+    if data == "viewlink" and RT.engine.owner_online():
+        _STATE.pop(uid, None)
+        key = image_key()
+        url = await asyncio.to_thread(host.web_url)      # may ask an outside service for the IP
+        if url and key:
+            link = (f"<code>{esc(url)}/viewer?k={key}</code>\n\n"
+                    "👁 Share this link and whoever opens it can browse the whole collection: every anime, "
+                    "its characters and their pictures. It gives <b>no control</b> of the panel.\n"
+                    "🔑 Pressing New link invalidates it (and the panel link).")
+        elif not url:
+            link = "⚠️ No public address found. On Railway: Settings → Networking → Generate Domain " \
+                   "(port 8080), then redeploy."
+        else:
+            link = "⚠️ No panel token yet — open the Web panel once first."
+        await edit(event, head("👁 Viewer link") + link, MENU)
+        return None
     st = _STATE.pop(uid, None)
     await drop_pending(uid)
     if st and st.get("owner") and st.get("step") == "phone":

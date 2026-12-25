@@ -18,7 +18,7 @@ self.addEventListener('fetch', e => {
   if (r.method !== 'GET') return;
   const u = new URL(r.url);
   if (u.origin === location.origin) {
-    if (u.pathname.startsWith('/api/') || u.pathname.startsWith('/img/') || u.pathname.startsWith('/view/')) return;
+    if (u.pathname.startsWith('/api/') || u.pathname.startsWith('/img/') || u.pathname.startsWith('/view/') || u.pathname.startsWith('/viewer')) return;
     if (r.mode === 'navigate' || ASSETS.includes(u.pathname)) e.respondWith(netFirst(r));
     return;
   }

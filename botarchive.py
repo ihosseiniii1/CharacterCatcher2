@@ -84,7 +84,11 @@ async def invite(owner, group, user):
         result = await owner(functions.channels.InviteToChannelRequest(utils.get_input_channel(group), [user]))
     except errors.UserAlreadyParticipantError:
         return True
-    return not getattr(result, "missing_invitees", None)
+    # Newer Telegram layers answer with messages.InvitedUsers and put the failures in `n`;
+    # older ones carry them as `missing_invitees`. Without this check a refused invite would
+    # be taken for a success and the bot would never really be in the group.
+    missing = getattr(result, "n", None) or getattr(result, "missing_invitees", None)
+    return not missing
 
 
 async def add_member(engine, owner, group):
@@ -117,9 +121,10 @@ async def add_member(engine, owner, group):
 
 
 async def ensure_group(engine, owner):
-    """Make the group once, with the bot and MEMBER in it. -> (owner's peer, bot's peer)."""
+    """Make the group once, with the bot and MEMBER in it. -> (owner's peer, bot's peer, made just now)."""
     group = saved_group(engine)
-    if group is None:
+    fresh = group is None
+    if fresh:
         made = await owner(functions.channels.CreateChannelRequest(title=TITLE, about="Bot archive", megagroup=True))
         chat = made.chats[0]
         group = types.InputPeerChannel(chat.id, chat.access_hash)
@@ -132,7 +137,16 @@ async def ensure_group(engine, owner):
             raise ValueError("The panel bot could not be added to the new archive group")
         await add_member(engine, owner, group)
         engine.db.set("bot_archive_ready", "1")
-    return group, await bot_peer(engine)
+    try:
+        peer = await bot_peer(engine)
+    except (errors.ChannelPrivateError, errors.ChannelInvalidError):
+        # The bot is not in the group any more (e.g. the ready flag survived a move to a new
+        # server): the flag is cleared, so the next pass invites it again instead of failing
+        # with the same error forever.
+        if not fresh and engine.db.settings().get("bot_archive_ready") == "1":
+            engine.db.set("bot_archive_ready", "")
+        raise
+    return group, peer, fresh
 
 
 # ---------- one message ----------
@@ -167,11 +181,14 @@ def rich_of(info, who, media):
     return card.build_rich(info, media, who["catcher"], who["gifted"])
 
 
-async def post(engine, owner, peer, src, message, info, who, ready=None):
-    """Send one card as the bot. -> id of the new message. The random id is derived from the source
-    message, so a repeat after a crash is refused by Telegram and not posted twice."""
+async def post(engine, owner, peer, src, message, info, who, ready=None, salt=0):
+    """Send one card as the bot. -> id of the new message, or 0 when Telegram refuses it as a
+    duplicate: the same random id was sent before, so the copy exists but this panel's memory does
+    not know it (a move to a new server, a crash between send and save). The caller recognizes the
+    existing copy or, when it is really gone, posts once more with a new salt. The random id is
+    derived from the source message, so a repeat after a crash is refused and not posted twice."""
     media = await (ready or carry_media(engine, owner, peer, card.media_of(message)))
-    seed = hashlib.sha1(f"{src}:{peer.channel_id}:{message.id}".encode()).digest()
+    seed = hashlib.sha1(f"{src}:{peer.channel_id}:{message.id}:{salt}".encode()).digest()
     random_id = int.from_bytes(seed[:8], "big", signed=True)
     try:
         result = await engine.bot(functions.messages.SendMessageRequest(
@@ -182,10 +199,14 @@ async def post(engine, owner, peer, src, message, info, who, ready=None):
                  if isinstance(u, types.UpdateMessageID)), getattr(result, "id", 0))
 
 
-async def change(engine, owner, peer, dst_id, message, info, who, mine=None):
+async def change(engine, owner, peer, dst_id, message, info, who, mine=None, src=None):
     # The copy already has the picture: it is used again, nothing is downloaded or uploaded.
     mine = mine or await engine.bot.get_messages(peer, ids=dst_id)
-    media = card.media_of(mine) if mine else None
+    if mine is None:
+        # The copy was deleted by hand: a fresh one is posted instead of editing a dead id
+        # (Telegram would refuse every edit with MESSAGE_ID_INVALID from now on).
+        return await post(engine, owner, peer, src, message, info, who)
+    media = card.media_of(mine)
     if media is None:
         media = await carry_media(engine, owner, peer, card.media_of(message))
     try:
@@ -193,9 +214,65 @@ async def change(engine, owner, peer, dst_id, message, info, who, mine=None):
             peer=peer, id=dst_id, rich_message=rich_of(info, who, media)))
     except errors.MessageNotModifiedError:
         pass
+    return dst_id
 
 
-async def copy_one(engine, owner, peer, src, message, done, ready=None, mine=None):
+# ---------- copies that are already in the group ----------
+async def bot_pool(engine, peer):
+    """The character cards the bot's group already holds: identity -> [(message id, sig), ...],
+    oldest first. Used to recognize copies that this panel's memory (botcopy) no longer knows,
+    e.g. after the panel was moved to a new server and the database was not brought over."""
+    index = collections.defaultdict(collections.deque)
+    async for m in engine.bot.iter_messages(peer, wait_time=0):
+        found = record_of(m)
+        if found is None:
+            continue
+        info, who, sig = found
+        index[(info["char_id"] or info["name"], info["catcher"],
+               card.media_of(m) is not None)].append((m.id, sig))
+    for dq in index.values():
+        dq.reverse()        # the read is newest first; the source is matched oldest first
+    return index
+
+
+class Pool:
+    """Recognizes the copies that are already in the group, so the old characters are not
+    posted all over again when the panel's memory was lost."""
+    def __init__(self):
+        self.wanted = False     # True = this pass has lost memory: look up before every post
+        self.index = None       # None = not read yet, False = reading failed or nothing to read
+
+    def take(self, key):
+        """-> (message id, sig) of an unused existing copy with this identity, or None."""
+        dq = (self.index or {}).get(key)
+        return dq.popleft() if dq else None
+
+
+async def find_copy(engine, peer, pool, info, message):
+    """-> (dst id, the bot's message, sig) of an existing copy of this character, or None.
+    The index is read once per pass, at the first lookup."""
+    if pool.index is False:
+        return None
+    if pool.index is None:
+        try:
+            pool.index = await bot_pool(engine, peer)
+        except Exception as e:
+            engine.log(f"🗂 The copies already in the group could not be read ({type(e).__name__}: {e})")
+            pool.index = False
+            return None
+    while True:
+        got = pool.take((info["char_id"] or info["name"], info["catcher"],
+                         card.media_of(message) is not None))
+        if not got:
+            return None
+        dst_id, sig = got
+        mine = await engine.bot.get_messages(peer, ids=dst_id)
+        if mine is None:        # that copy was deleted by hand: the next one, or nothing
+            continue
+        return dst_id, mine, sig
+
+
+async def copy_one(engine, owner, peer, src, message, done, ready=None, mine=None, pool=None):
     """Post or update one source message. -> True when the source is in step afterwards."""
     found = record_of(message)
     if found is None:
@@ -206,7 +283,26 @@ async def copy_one(engine, owner, peer, src, message, done, ready=None, mine=Non
         return True
     stats = engine.botarchive_stats
     dst_id = old[0] if old else None
-    if old is None or dst_id:
+    if old is None or not dst_id:
+        # The memory has no usable entry for this message (nothing at all, or a refused 0):
+        # a copy may still exist in the group from before. It is recognized here instead of
+        # being posted again, and its real id is written to the memory.
+        got = await find_copy(engine, peer, pool, info, message) if pool is not None and pool.wanted else None
+        if got is not None:
+            dst_id, mine, copy_sig = got
+            stats["recognized"] = stats.get("recognized", 0) + 1
+            if copy_sig == sig:      # the copy already shows what the source shows
+                engine.db.run("INSERT OR REPLACE INTO botcopy VALUES(?,?,?,?,?)",
+                              (src, peer.channel_id, message.id, dst_id, sig))
+                done[message.id] = (dst_id, sig)
+                return True
+            old = (dst_id, copy_sig)     # the copy is older: it is brought in step below
+    # Whatever reaches this point needs a write: a new post (no memory entry), an edit of the
+    # copy the memory knows, or a poisoned 0 the pool could not resolve. A repeat post is
+    # refused by Telegram as a duplicate while the copy still exists (its random id was used),
+    # and the retry below posts a fresh one with a new salt when the copy is really gone —
+    # skipping here would leave a poisoned row stuck at 0 for good.
+    if old is None or dst_id or (old is not None and not old[0]):
         pc = pacer.of(engine)
 
         def waiting(seconds, fresh):
@@ -215,29 +311,52 @@ async def copy_one(engine, owner, peer, src, message, done, ready=None, mine=Non
                 engine.log(f"🗂 FloodWait {seconds}s at {pc.speed()} writes/s; the archive waits it out "
                            "and then continues at full speed")
 
+        async def send(salt=0):
+            if not on(engine):
+                return None
+            stats["state"] = "Copying"
+            return await post(engine, owner, peer, src, message, info, who, ready, salt)
+
         async def write():
             if not on(engine):
                 return None
             stats["state"] = "Copying"
             if old is None:
-                return await post(engine, owner, peer, src, message, info, who, ready)
-            await change(engine, owner, peer, dst_id, message, info, who, mine)
-            return dst_id
+                return await send()
+            return await change(engine, owner, peer, dst_id, message, info, who, mine, src)
 
         # new posts keep their slot and distance; edits are not paced - Telegram's own
         # FloodWait is the only thing that slows them down
         result = await pc.run(write, on_wait=waiting, paced=old is not None)
         if result is None:
             return False
-        dst_id = result
-        kind = "sent" if old is None else "edited"
-        stats[kind] = stats.get(kind, 0) + 1
+        if not result and pool is not None:
+            # Telegram refused the post: a copy with this random id was sent before, but the
+            # memory does not know it. The existing copy is recognized (and brought in step);
+            # when it is really gone, a fresh random id posts a new one.
+            pool.wanted = True
+            got = await find_copy(engine, peer, pool, info, message)
+            if got is not None:
+                dst_id, mine, copy_sig = got
+                stats["recognized"] = stats.get("recognized", 0) + 1
+                if copy_sig != sig:
+                    result = await pc.run(
+                        lambda: change(engine, owner, peer, dst_id, message, info, who, mine, src),
+                        paced=False)
+                else:
+                    result = dst_id
+            elif pool.index is not False:
+                result = await pc.run(lambda: send(1), on_wait=waiting, paced=True)
+        dst_id = result or 0
+        if dst_id:
+            kind = "sent" if old is None else "edited"
+            stats[kind] = stats.get(kind, 0) + 1
     engine.db.run("INSERT OR REPLACE INTO botcopy VALUES(?,?,?,?,?)", (src, peer.channel_id, message.id, dst_id, sig))
     done[message.id] = (dst_id, sig)
     return True
 
 
-async def edit_many(engine, owner, peer, src, messages, done):
+async def edit_many(engine, owner, peer, src, messages, done, pool=None):
     """Changes need no order, so they are written side by side. -> True when none has to be tried again."""
     changed = []
     for message in messages:
@@ -252,7 +371,8 @@ async def edit_many(engine, owner, peer, src, messages, done):
 
     async def one(message):
         try:
-            return await copy_one(engine, owner, peer, src, message, done, mine=mine.get(done[message.id][0]))
+            return await copy_one(engine, owner, peer, src, message, done,
+                                  mine=mine.get(done[message.id][0]), pool=pool)
         except asyncio.CancelledError:
             raise
         except Exception as e:
@@ -284,17 +404,21 @@ async def sync(engine, full):
         raise ValueError("No archive group is set")
     _, owner = engine.owner()
     source = await archive.resolve_target(owner, raw)
-    group, peer = await ensure_group(engine, owner)
+    group, peer, fresh = await ensure_group(engine, owner)
     src = utils.get_peer_id(source)
     if src == utils.get_peer_id(group):
         raise ValueError("The panel's archive setting must stay on the old archive group")
     done = {r["src_id"]: (r["dst_id"], r["sig"]) for r in engine.db.rows(
         "SELECT src_id,dst_id,sig FROM botcopy WHERE src=? AND dst=?", (src, peer.channel_id))}
+    # A move to a new server (or a lost database) leaves the memory empty while the bot's group
+    # still holds the copies from before: they are recognized instead of posted all over again.
+    pool = Pool()
+    pool.wanted = not fresh and (not done or any(not dst for dst, _ in done.values()))
     dirty, engine.copy_dirty = engine.copy_dirty, set()
     in_step = True
     if dirty and not full:
         found = await owner.get_messages(source, ids=sorted(dirty))
-        in_step = await edit_many(engine, owner, peer, src, [m for m in found if m and m.id in done], done)
+        in_step = await edit_many(engine, owner, peer, src, [m for m in found if m and m.id in done], done, pool)
     stats["state"] = "Copying"
     start = 0 if full else max(done, default=0)
     gate = asyncio.Semaphore(6)
@@ -307,7 +431,7 @@ async def sync(engine, full):
     async def step(message, ready):
         """-> False when the pass has to stop here."""
         try:
-            return await copy_one(engine, owner, peer, src, message, done, ready)
+            return await copy_one(engine, owner, peer, src, message, done, ready, pool=pool)
         except asyncio.CancelledError:
             raise
         except Exception as e:
@@ -328,7 +452,7 @@ async def sync(engine, full):
             if message.id in done:
                 old.append(message)
                 if len(old) >= 100:
-                    in_step = await edit_many(engine, owner, peer, src, old, done) and in_step
+                    in_step = await edit_many(engine, owner, peer, src, old, done, pool) and in_step
                     old = []
                 continue
             new = record_of(message) is not None
@@ -338,7 +462,7 @@ async def sync(engine, full):
         while queue:
             if not on(engine) or not await step(*queue.popleft()):
                 return
-        in_step = await edit_many(engine, owner, peer, src, old, done) and in_step
+        in_step = await edit_many(engine, owner, peer, src, old, done, pool) and in_step
         if on(engine):
             stats["state"] = "Active" if in_step else "Retrying"
     finally:

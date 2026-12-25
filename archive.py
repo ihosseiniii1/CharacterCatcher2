@@ -32,6 +32,17 @@ def u16(text):
     return len(text.encode("utf-16-le")) // 2
 
 
+async def has_cards(client, target):
+    """True when the archive group already holds character cards (a pre-existing archive)."""
+    try:
+        async for m in client.iter_messages(target, limit=20, wait_time=0):
+            if "caught by" in parsing.normalize(card.text_of(m)):
+                return True
+    except Exception:
+        pass
+    return False
+
+
 def greeted_name(text):
     """The name the game greets: '🪷 Mahdi, you got a new character!' -> 'Mahdi'."""
     for line in (text or "").splitlines():
@@ -176,6 +187,18 @@ async def run(engine):
 
         stats["state"] = "Sending earlier photos"
         cursor = int(engine.db.settings().get(key) or 0)
+        if not cursor and not seen:
+            # The panel has no memory of this archive group (e.g. it was moved to a new server,
+            # or the database was lost). When the group already holds characters, they ARE the old
+            # catches: they are recognized and kept, instead of sending the whole game history all
+            # over again. A brand-new empty archive still receives the earlier photos below.
+            if await has_cards(client, target):
+                async for m in client.iter_messages(group, limit=1):
+                    cursor = m.id
+                    engine.db.set(key, cursor)
+                    engine.log("Archive: the old characters are already in this archive; "
+                               "from now on only new catches are sent")
+                    break
         frozen, count, top = False, 0, cursor     # the cursor never moves past a message that failed
         async for message in client.iter_messages(group, from_user=engine.game_id, reverse=True,
                                                   min_id=cursor):

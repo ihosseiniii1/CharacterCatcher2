@@ -78,9 +78,9 @@ def input_media(media):
         media = media.photo
     if isinstance(media, types.MessageMediaDocument):
         media = media.document
-    if isinstance(media, types.Photo):
+    if isinstance(media, (types.InputPhoto, types.Photo)):
         return types.InputPhoto(media.id, media.access_hash, media.file_reference)
-    if isinstance(media, types.Document):
+    if isinstance(media, (types.InputDocument, types.Document)):
         return types.InputDocument(media.id, media.access_hash, media.file_reference)
     return None
 

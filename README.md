@@ -107,3 +107,13 @@ Settings → "Supreme in other groups": switch it on, add links (`https://t.me/+
 - Counters and the picture memory are written by a background thread (`db.run_later`); `uvloop` is used when installed
   (installed by requirements.txt on Linux / macOS).
 - Full-view page for pictures: `/view/<id>` (viewpage.py).
+
+## Viewer mode (share the collection, read-only)
+- **Link:** `/viewer?k=<key>` — from the panel's Collection page («لینک نمایش») or the bot's «👁 Viewer link» button.
+  Whoever opens it sees every anime and its characters (picture, name, ID, rarity, catch counts) and can search,
+  filter by rarity and open the full-view page of each picture. It gives no control of the panel: no token, no accounts,
+  no settings — only the read-only `/api/viewer/*` lists, unlocked by the same picture key as `/img` and `/view`.
+- The key is derived from the panel token, so pressing **New link** in the bot (or rotating the token any other way)
+  invalidates every viewer link and every picture link at once.
+- Upload `viewerpage.py` next to `web.py` and `panel.html` (new file in this update).
+

@@ -26,6 +26,7 @@ import market
 import media
 import pacer
 import renew
+import viewerpage
 import viewpage
 from db import DEFAULTS
 from walls import WallStore
@@ -76,9 +77,10 @@ def create_app(db, engine, loop):
 
     @app.before_request
     def guard():
-        if request.path.startswith(("/img/", "/view/")):
-            # A picture (or its full-view page) opened as a normal page of this site (address bar, new tab, copied link): it cannot
-            # send the X-Token header, so the link carries a key that only unlocks pictures, never the API.
+        if request.path.startswith(("/img/", "/view/")) or request.path == "/viewer":
+            # A picture (or its full-view page, or the public collection viewer) opened as a normal page of
+            # this site (address bar, new tab, copied link): it cannot send the X-Token header, so the link
+            # carries a key that only unlocks pictures, never the API.
             ip, now = request.remote_addr, time.time()
             recent = [t for t in attempts.get(ip, []) if now - t < 300]
             if len(recent) >= 10:
@@ -86,8 +88,27 @@ def create_app(db, engine, loop):
             expected = image_key()
             if not expected or not hmac.compare_digest(request.args.get("k", "").encode(), expected.encode()):
                 attempts[ip] = recent + [now]
+                if request.path == "/viewer":
+                    return Response(viewerpage.denied(), 401, mimetype="text/html")
                 return Response("unauthorized", 401, mimetype="text/plain")
+            if request.path == "/viewer":
+                return None if engine.has_owner() else Response(viewerpage.unready(), 403, mimetype="text/html")
             return None if engine.has_owner() else Response("not ready", 403, mimetype="text/plain")
+        if request.path == "/api/viewer/link":
+            pass                        # hands out the key itself: only the owner (token guard below) may ask
+        elif request.path.startswith("/api/viewer/"):
+            # The public viewer API: read-only collection lists, unlocked by the same picture key as /img.
+            ip, now = request.remote_addr, time.time()
+            recent = [t for t in attempts.get(ip, []) if now - t < 300]
+            if len(recent) >= 10:
+                return jsonify(error="Too many attempts; wait a few minutes"), 429
+            expected = image_key()
+            if not expected or not hmac.compare_digest(request.args.get("k", "").encode(), expected.encode()):
+                attempts[ip] = recent + [now]
+                return jsonify(error="unauthorized"), 401
+            if not engine.has_owner():
+                return jsonify(error="not ready"), 403
+            return None
         if not request.path.startswith("/api/"):
             return None
         ip, now = request.remote_addr, time.time()
@@ -139,7 +160,7 @@ def create_app(db, engine, loop):
     def index(page=""):
         # The panel routes by path (/live, /accounts, /acc/3, /collection/<anime> ...): a refresh or a
         # copied link must open the same single page. Specific routes (/api, /img, /sw.js ...) win over this one.
-        if page.split("/", 1)[0] in ("api", "img", "view") or "." in page.rsplit("/", 1)[-1]:
+        if page.split("/", 1)[0] in ("api", "img", "view", "viewer") or "." in page.rsplit("/", 1)[-1]:
             abort(404)
         return send_file(os.path.join(os.path.dirname(os.path.abspath(__file__)), "panel.html"))
 
@@ -376,17 +397,14 @@ def create_app(db, engine, loop):
         resp.headers["Cache-Control"] = "no-cache"
         return resp
 
-    @app.get("/api/anime")
-    def anime_list():
+    # ---- collection data (the panel and the public viewer read the same queries) ------------------
+    def anime_rows():
         """Every anime seen in the catch history, with its number of different characters."""
-        rows = db.read("SELECT MAX(anime) AS anime, COUNT(DISTINCT CASE WHEN COALESCE(char_id,'')!='' THEN char_id ELSE name END) "
+        return db.read("SELECT MAX(anime) AS anime, COUNT(DISTINCT CASE WHEN COALESCE(char_id,'')!='' THEN char_id ELSE name END) "
                        "AS chars, COUNT(*) AS catches FROM history WHERE COALESCE(anime,'')!='' "
                        "GROUP BY anime COLLATE NOCASE ORDER BY chars DESC, anime COLLATE NOCASE")
-        return jsonify(anime=rows)
 
-    @app.get("/api/anime/characters")
-    def anime_characters():
-        name = request.args.get("name", "")
+    def anime_char_rows(name):
         slug = lambda s: "-".join(re.findall(r"[^\W_]+", s or "")).casefold()
         if not db.read("SELECT 1 FROM history WHERE anime=? COLLATE NOCASE LIMIT 1", (name,)):
             name = next((r["anime"] for r in db.read("SELECT anime FROM history WHERE anime!='' GROUP BY anime "
@@ -401,14 +419,12 @@ def create_app(db, engine, loop):
         for r in rows:
             r.pop("src")
             r["img"] = bool(r["char_id"])      # the picture is found in the game group or, failing that, the archive
-        return jsonify(characters=rows, name=name)
+        return rows, name
 
-    @app.get("/api/characters/search")
-    def character_search():
+    def char_search_rows(q):
         """Find characters by ID (exact or prefix) or by name, in every anime at once."""
-        q = " ".join(request.args.get("q", "").split())[:60]
         if not q:
-            return jsonify(characters=[])
+            return []
         esc = lambda s: s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         digits = q.translate(DIGITS)
         exact = digits if digits.isdigit() else ""
@@ -423,7 +439,21 @@ def create_app(db, engine, loop):
             (exact, exact, exact, esc(exact) + "%", "%" + esc(q) + "%", "%" + esc(q.casefold()) + "%", exact))
         for r in rows:
             r["img"] = bool(r["char_id"])
-        return jsonify(characters=rows)
+        return rows
+
+    @app.get("/api/anime")
+    def anime_list():
+        return jsonify(anime=anime_rows())
+
+    @app.get("/api/anime/characters")
+    def anime_characters():
+        rows, name = anime_char_rows(request.args.get("name", ""))
+        return jsonify(characters=rows, name=name)
+
+    @app.get("/api/characters/search")
+    def character_search():
+        """Find characters by ID (exact or prefix) or by name, in every anime at once."""
+        return jsonify(characters=char_search_rows(" ".join(request.args.get("q", "").split())[:60]))
 
     def stream_image(char_id, headers=None):
         """Streams the picture from Telegram to the browser; the server keeps nothing."""
@@ -501,6 +531,35 @@ def create_app(db, engine, loop):
         items = [info.get(i) or {"char_id": i, "n": 0} for i in ids]
         page = viewpage.render(items, ids.index(char_id) if char_id in ids else 0, image_key())
         return Response(page, mimetype="text/html")
+
+    # ---- viewer mode: a shareable read-only link for the whole collection (/viewer?k=<picture key>) --
+    @app.get("/viewer")
+    def viewer_page():
+        """The public collection page (viewerpage.py). Same key as /img and /view; no token, no panel."""
+        return Response(viewerpage.render(image_key()), mimetype="text/html")
+
+    @app.get("/api/viewer/link")
+    def viewer_link():
+        """The shareable viewer address (for the panel's and the bot's button); owner-only (token)."""
+        key = image_key()
+        return jsonify(ok=bool(key),
+                       url=request.host_url + "viewer?k=" + key if key else "",
+                       anime=len(anime_rows()),
+                       chars=db.read("SELECT COUNT(DISTINCT CASE WHEN COALESCE(char_id,'')!='' THEN char_id ELSE name END) "
+                                     "AS n FROM history")[0]["n"])
+
+    @app.get("/api/viewer/anime")
+    def viewer_anime():
+        return jsonify(anime=anime_rows())
+
+    @app.get("/api/viewer/characters")
+    def viewer_characters():
+        rows, name = anime_char_rows(request.args.get("name", ""))
+        return jsonify(characters=rows, name=name)
+
+    @app.get("/api/viewer/search")
+    def viewer_search():
+        return jsonify(characters=char_search_rows(" ".join(request.args.get("q", "").split())[:60]))
 
     # ---- panel backgrounds (stored on the server, see walls.py) ----------------------------------
     @app.get("/api/walls")
