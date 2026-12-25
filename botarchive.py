@@ -207,8 +207,13 @@ async def copy_one(engine, owner, peer, src, message, done, ready=None, mine=Non
     stats = engine.botarchive_stats
     dst_id = old[0] if old else None
     if old is None or dst_id:
-        def waiting(seconds):
+        pc = pacer.of(engine)
+
+        def waiting(seconds, fresh):
             stats["state"] = f"Waiting {seconds}s"
+            if fresh:               # one log per flood, with the speed it stopped
+                engine.log(f"🗂 FloodWait {seconds}s at {pc.speed()} writes/s; the archive waits it out "
+                           "and then continues at full speed")
 
         async def write():
             if not on(engine):
@@ -219,7 +224,9 @@ async def copy_one(engine, owner, peer, src, message, done, ready=None, mine=Non
             await change(engine, owner, peer, dst_id, message, info, who, mine)
             return dst_id
 
-        result = await pacer.of(engine).run(write, on_wait=waiting)
+        # new posts keep their slot and distance; edits are not paced - Telegram's own
+        # FloodWait is the only thing that slows them down
+        result = await pc.run(write, on_wait=waiting, paced=old is not None)
         if result is None:
             return False
         dst_id = result
@@ -438,6 +445,8 @@ async def loop(engine):
             raise
         except errors.FloodWaitError as e:
             engine.botarchive_stats["state"] = f"Waiting {e.seconds}s"
+            engine.log(f"🗂 FloodWait {e.seconds}s outside the writes (speed was "
+                       f"{pacer.of(engine).speed()} writes/s); the archive continues after it")
             await asyncio.sleep(e.seconds + 1)
         except Exception as e:
             engine.botarchive_stats["state"] = f"Error: {e}"[:160]

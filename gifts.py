@@ -644,16 +644,24 @@ async def run(engine, levels):
 
         async def serve(acc, room):
             items = pending_items(engine.db, acc["id"], levels)
-            peer = room.peers.get(acc["id"])
+            peer, anchor = room.peers.get(acc["id"]), room.anchor
             if peer is None:
-                if not engine.flooded(acc["id"]):
-                    engine.log(f"🎁 {acc['name']}: could not join the gift group; skipped")
-                    fail(stats, len(items), "وارد گروه گیفت نشد")
-                return
+                if engine.flooded(acc["id"]):
+                    return
+                try:
+                    peer, anchor = await giftroom.fallback(engine, room, dest["id"], acc["id"])
+                    engine.log(f"🎁 {acc['name']}: could not join the gift group; gifting in the game group")
+                except errors.FloodWaitError as e:
+                    engine.on_flood(acc["id"], e.seconds)
+                    return
+                except Exception as e:
+                    engine.log(f"🎁 {acc['name']}: not in the gift group or the game group ({type(e).__name__}: {e})")
+                    fail(stats, len(items), f"نه گروه گیفت، نه گروه اصلی ({type(e).__name__})")
+                    return
             stats["account"] = acc["name"]
             unsure = stats.get("unsure", 0)
             try:
-                await gift_account(engine, acc, items, peer, room.anchor, levels, ctx)
+                await gift_account(engine, acc, items, peer, anchor, levels, ctx)
             except errors.FloodWaitError as e:
                 engine.on_flood(acc["id"], e.seconds)
             except Exception as e:

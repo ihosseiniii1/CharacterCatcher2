@@ -59,12 +59,36 @@ class Room:
     def __init__(self, maker, channel):
         self.maker, self.channel = maker, channel
         self.peers, self.anchor = {}, None
+        self.main, self.lock = None, asyncio.Lock()     # the recipient's message in the game group, if needed
 
     async def delete(self, engine):
+        if self.main:
+            client, peer, message = self.main
+            try:
+                await client.delete_messages(peer, [message])
+            except Exception as e:
+                engine.log(f"🎁 The gift message in the game group was not deleted ({type(e).__name__})")
         try:
             await self.maker(functions.channels.DeleteChannelRequest(self.channel))
         except Exception as e:
             engine.log(f"🎁 The gift group was not deleted ({type(e).__name__})")
+
+
+async def fallback(engine, room, dest_id, aid):
+    """For an account that cannot enter the temporary group (too many groups, restricted, no username ...):
+    it gifts in the game group, where it already is, as a reply to the recipient. -> (peer, anchor id)"""
+    await market.online(engine, aid)
+    peer = await engine.resolve_group(aid, use_cache=True)
+    async with room.lock:
+        if room.main is None:
+            client = await market.online(engine, dest_id)
+            there = await engine.resolve_group(dest_id, use_cache=True)
+            if there is None:
+                raise ValueError("the recipient is not in the game group")
+            room.main = client, there, (await client.send_message(there, "🎁")).id
+    if peer is None:
+        raise ValueError("not in the game group")
+    return peer, room.main[2]
 
 
 async def open_room(engine, job, recipient, owner, ids, title="GIFT"):

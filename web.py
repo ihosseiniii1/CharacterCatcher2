@@ -24,6 +24,7 @@ import host
 import joins
 import market
 import media
+import pacer
 import renew
 import viewpage
 from db import DEFAULTS
@@ -207,7 +208,7 @@ def create_app(db, engine, loop):
                        archive=dict(engine.archive_stats),
                        imgkey=image_key(),
                        gift=dict(engine.gift_stats),
-                       botarchive=dict(engine.botarchive_stats),
+                       botarchive=dict(engine.botarchive_stats, **pacer.of(engine).view()),
                        perf=engine.perf_view(),
                        gifting=bool(engine.gift_task and not engine.gift_task.done()),
                        probe=engine.probe_view(),

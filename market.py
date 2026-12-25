@@ -221,6 +221,8 @@ async def bring_in(engine, maker, joiner, channel, chat_id, code):
         return await joined_chat(joiner, code, joined)
     except errors.FloodWaitError:
         raise
+    except errors.UserAlreadyParticipantError:      # already inside, e.g. after an interrupted try
+        return (await joiner(functions.messages.CheckChatInviteRequest(code))).chat
     except (ValueError, errors.RPCError) as e:
         engine.log(f"🕶 عضویت با لینک انجام نشد ({type(e).__name__})؛ افزودن مستقیم امتحان می‌شود")
     return await add_directly(maker, joiner, channel, chat_id)
@@ -392,20 +394,28 @@ async def run(engine, srcs, dst):
 
         async def serve(acc, room):
             aid, ids = acc["id"], left[acc["id"]]
-            peer = room.peers.get(aid)
+            peer, anchor = room.peers.get(aid), room.anchor
             if peer is None:
-                if not engine.flooded(aid):
-                    engine.log(f"🕶 {acc['name']}: وارد گروه نشد؛ رد شد")
+                if engine.flooded(aid):
+                    return
+                try:
+                    peer, anchor = await giftroom.fallback(engine, room, dst["id"], aid)
+                    engine.log(f"🕶 {acc['name']}: وارد گروه موقت نشد؛ در گروه اصلی گیفت می‌کند")
+                except errors.FloodWaitError as e:
+                    engine.on_flood(aid, e.seconds)
+                    return
+                except Exception as e:
+                    engine.log(f"🕶 {acc['name']}: نه گروه موقت، نه گروه اصلی ({type(e).__name__}: {e})؛ رد شد")
                     job["fail"] = job.get("fail", 0) + len(ids)
                     ids.clear()
-                return
+                    return
             while ids and not engine.flooded(aid):
                 cid = ids.popleft()
                 rows = engine.db.rows("SELECT id,name,char_id,rarity,anime FROM history WHERE account_id=? "
                                       "AND char_id=? AND COALESCE(gifted,0)=0 ORDER BY id LIMIT 1", (aid, cid))
                 item = rows[0] if rows else dict(id=-1, name="", char_id=cid, rarity="", anime="")
                 job["state"] = f"گیفت {item['name'] or cid} ({acc['name']})"
-                outcome = await hand_over(engine, job, acc, peer, room.anchor, item)
+                outcome = await hand_over(engine, job, acc, peer, anchor, item)
                 if outcome == "ok":
                     job["done"] += 1
                     gifts.record_done(engine, ctx, acc, item)

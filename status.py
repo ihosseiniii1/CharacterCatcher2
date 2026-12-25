@@ -14,7 +14,7 @@ import botarchive
 import card
 import pacer
 
-PARALLEL = pacer.PARALLEL        # archive edits at the same moment
+PARALLEL = pacer.PARALLEL * 2     # archive edits at the same moment (edits are not paced; only FloodWait stops them)
 MAX_WAIT = 300
 
 
@@ -76,7 +76,8 @@ async def write(engine, owner, target, msg, info, to_tg):
 
 async def safe_write(engine, owner, target, msg, info, to_tg):
     try:
-        await pacer.of(engine).run(lambda: write(engine, owner, target, msg, info, to_tg), max_wait=MAX_WAIT)
+        await pacer.of(engine).run(lambda: write(engine, owner, target, msg, info, to_tg),
+                                   max_wait=MAX_WAIT, paced=False)
         return True
     except errors.MessageNotModifiedError:
         return True
