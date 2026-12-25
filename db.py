@@ -30,20 +30,6 @@ DEFAULTS = {
     "multi_groups": "",     # links of the extra ones, one per line
     "rotate_themed": "1",    # 1 = every new rotation group gets a random anime + character title and that character's picture
     "pace": "2",             # the brain's speed profile: 0 = عادی, 1 = تند, 2 = حداکثر (see brain.py)
-    "vpn_on": "0",           # 1 = the panel's own VPN (see vpn.py): VLESS on the Xray core
-    "vpn_domain": "",        # the address clients connect to; empty = the server's own public IP
-    "vpn_sni": "",           # the TLS server name in the links; empty = the address itself
-    "vpn_port_ws": "2053",   # vless + ws + tls
-    "vpn_port_xh": "2087",   # vless + xhttp + tls
-    "vpn_port_hu": "8443",   # vless + httpupgrade + tls
-    "vpn_port_api": "15490", # Xray's stats API, reachable from this machine only
-    "vpn_path_ws": "/ws",
-    "vpn_path_xh": "/xh",
-    "vpn_path_hu": "/hu",
-    "vpn_cert": "",          # a TLS certificate of your own; empty = one is made locally
-    "vpn_key": "",
-    "vpn_quota": "10",       # default quota of a new config, GB; 0 = unlimited
-    "vpn_days": "30",        # default expiry of a new config, days; 0 = never
 }
 
 # Columns added after the first release; added to older databases on start.

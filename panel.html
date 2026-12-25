@@ -442,7 +442,7 @@ ol>li::before{content:counter(st,persian);position:absolute;inset-inline-start:0
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const animeSlug=s=>encodeURIComponent((String(s).match(/[\p{L}\p{N}]+/gu)||[s]).join('-'));
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const fa=n=>Number(n||0).toLocaleString('fa-IR');const fd=n=>String(n??'').replace(/\d/g,d=>'۰۱۲۳۴۵۶۷۸۹'[d]);
+const fa=n=>Number(n||0).toLocaleString('fa-IR');
 const ls={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}},del:k=>{try{localStorage.removeItem(k)}catch(e){}}};
 const IC={activity:'<path d="M3 12h4l3 8 4-16 3 8h4"/>',users:'<circle cx="9" cy="7" r="4"/><path d="M3 21v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2M16 3.1a4 4 0 0 1 0 7.8M21 21v-2a4 4 0 0 0-3-3.9"/>',cards:'<rect x="3" y="6" width="12" height="15" rx="2"/><path d="M8 3h10a3 3 0 0 1 3 3v11"/>',gift:'<rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13M5 12v9h14v-9M12 8c-6 0-6-5-3-5s3 5 3 5 0-5 3-5 3 5-3 5"/>',tool:'<path d="M14.7 6.3a4 4 0 0 0-5.2 5.2L3 18l3 3 6.5-6.5a4 4 0 0 0 5.2-5.2L15 12l-3-3z"/>',settings:'<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',play:'<path d="M7 4l13 8-13 8z"/>',pause:'<path d="M8 5v14M16 5v14"/>',moon:'<path d="M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11z"/>',search:'<circle cx="10" cy="10" r="7"/><path d="M21 21l-6-6"/>',x:'<path d="M6 6l12 12M18 6L6 18"/>',more:'<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',back:'<path d="M5 12h14M13 6l6 6-6 6"/>',image:'<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/>',refresh:'<path d="M20 11a8 8 0 1 0-2 5.5M20 4v7h-7"/>',out:'<path d="M9 21H5V3h4M16 17l5-5-5-5M21 12H9"/>'};
 Object.assign(IC,{
@@ -485,7 +485,7 @@ const tierIc=k=>ic('t-'+k).replace('class="i"','class="i tic t-'+k+'"'),stIc=(n,
 const optIc=o=>{const k=o&&o.dataset&&o.dataset.ic;return k?(k.startsWith('t-')?tierIc(k.slice(2)):ic(k)):''};
 const EMO=/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu,EMT={'\u269C':'Divine','\u{1F4AE}':'Mystical','\u2753':'Supreme','\u{1F7E1}':'Legendary'};
 const LOGO='<svg class="logo" viewBox="0 0 48 48" role="img" aria-label="Catch Panel"><defs><linearGradient id="lg" x2="1" y2="1"><stop style="stop-color:var(--lg1,#5b54e8)"/><stop offset="1" style="stop-color:var(--lg2,#c05cf0)"/></linearGradient></defs><rect width="48" height="48" rx="24" fill="url(#lg)"/><path d="M33 15a13 13 0 1 0 0 18" fill="none" style="stroke:var(--lgi,#fff)" stroke-width="5" stroke-linecap="round"/><circle cx="31" cy="24" r="4.500" style="fill:var(--lgi,#fff)"/></svg>';
-const PAGES=[['live','home','زنده'],['group','chat','گروه'],['accounts','users','اکانت‌ها'],['collection','album','کلکسیون'],['market','pirate','بلک مارکت'],['gifts','gift','گیفت'],['vpn','shield','VPN'],['tools','tools','ابزارها'],['settings','settings','تنظیمات']];
+const PAGES=[['live','home','زنده'],['group','chat','گروه'],['accounts','users','اکانت‌ها'],['collection','album','کلکسیون'],['market','pirate','بلک مارکت'],['gifts','gift','گیفت'],['tools','tools','ابزارها'],['settings','settings','تنظیمات']];
 const TIERS=[['legendary','Legendary'],['divine','Divine'],['mystical','Mystical'],['supreme','Supreme'],['cataphract','Cataphract'],['crossverse','CrossVerse']];
 const RARE=t=>['legendary','divine','mystical','supreme','cataphract','crossverse'].includes(t);
 const MODES=[['default','پیش‌فرض','همه‌ی اسپان‌ها؛ owner فقط سطح‌های ویژه (Divine، Mystical، Supreme، Cataphract، CrossVerse) و اسم‌های فهرست دلخواه'],['ordinary','معمولی','اسپان‌های بدون نشان سطح'],...TIERS.map(t=>[t[0],t[1],'']),['none','خاموش','این اکانت هیچ‌وقت catch نمی‌کند']];
@@ -634,13 +634,6 @@ function layer(cls,html){const L=$('#layer');layerTok++;L.style.pointerEvents=''
 function close(){pending=null;const L=$('#layer');if(!L.firstElementChild||L.dataset.closing)return;L.dataset.closing=1;const k=++layerTok,b=L.lastElementChild;L.style.pointerEvents='none';
  Promise.all([outFx(L.firstElementChild,FX.fade,260),outFx(b,b.classList.contains('drawer')?drawerFx():FX.pop,360)]).then(()=>{if(k===layerTok){L.innerHTML='';L.style.pointerEvents='';delete L.dataset.closing}})}
 function confirmBox(title,text,fn,word){pending={fn,word};layer('dialog','<h2 style="margin-top:0">'+title+'</h2><p>'+text+'</p>'+(word?'<p>برای تأیید بنویس <b class="mono">'+word+'</b></p><input type="text" id="word" class="mono" aria-label="کلمه‌ی تأیید">':'')+'<div class="row" style="margin-top:14px"><span class="sp"></span><button class="btn" data-a="close">انصراف</button><button class="btn pri" data-a="yes">تأیید</button></div>')}
-/* the VPN config form: quota in GB (0 = unlimited) and expiry in days (0 = never, edited from today) */
-function vpForm(title,fn,msg,quota,days){vpPending={fn,msg};const st=S.settings||{};
- const q=quota!=null?quota:+(st.vpn_quota||0),d=days!=null?days:+(st.vpn_days||0);
- layer('dialog','<h2 style="margin-top:0">'+title+'</h2>'+
- '<label class="field"><span><b>حجم (گیگابایت)</b><small>۰ = بی‌نهایت</small></span><input type="number" id="vq" min="0" value="'+q+'"></label>'+
- '<label class="field"><span><b>اعتبار (روز)</b><small>۰ = بی‌پایان؛ اعتبار جدید از همین امروز حساب می‌شود</small></span><input type="number" id="vd" min="0" value="'+d+'"></label>'+
- '<div class="row" style="margin-top:14px"><span class="sp"></span><button class="btn" data-a="close">انصراف</button><button class="btn pri" data-a="vok">ذخیره</button></div>')}
 /* ---------- backgrounds: stored on the server, the active one cached here for instant paint ----------
    GET /api/walls -> {walls:[{id,thumb}],active,dim}   GET /api/walls/<id> -> {data}
    POST /api/walls {data,thumb} -> {id}   POST /api/walls/select {id,dim}   POST /api/walls/<id>/delete {} */
@@ -927,44 +920,6 @@ gifts(){const G=S.gift||{},inv=S.inv||{},going=!!S.gifting,pct=G.total?Math.roun
 '<section class="card"><h2>سطح‌ها را انتخاب کن</h2><div class="tiles">'+TIERS.map(l=>'<button class="tile '+tcls(l[0])+'" aria-pressed="'+giftLevels.has(l[0])+'" data-a="glevel" data-v="'+l[0]+'"'+(going?' disabled':'')+'>'+tierIc(l[0])+l[1]+'<b>'+fa(S.accounts.reduce((x,a)=>x+((inv[a.id]||{})[l[0]]||0),0))+'</b><span class="mut">کاراکتر آماده</span></button>').join('')+'</div><div class="row" style="margin-top:12px">'+
  (going?'<button class="btn bad" data-a="gift" data-v="cancel">توقف گیفت</button>':'<button class="btn" data-a="gift" data-v="sync">بررسی و اصلاح وضعیت‌ها</button><button class="btn pri" data-a="gift" data-v="start">شروع گیفت</button>')+'</div></section>'+
  table(['اکانت','Legendary','Divine','Mystical','Supreme','Cataphract','CrossVerse','گیفت‌شده'],rows,'اکانتی نیست')},
-vpn(){const V=S.vpn||{},st=V.state||{},rows=V.rows||[],run=V.running,on=V.on,now=Date.now()/1000,
-  gbfmt=n=>{const x=Number(n||0)/1073741824;return fa(x?Math.round(x*100)/100:0)},
-  cstat=r=>!r.enabled?(r.expire_at&&r.expire_at<now?['bad','منقضی شده']:['bad','حجم تمام شد']):['ok','فعال'];
- const status=card('هسته‌ی VPN '+(run?'<span class="badge ok">در حال اجرا</span>':on?'<span class="badge warn">روشن…</span>':'<span class="badge">خاموش</span>'),
-  '<p class="mut">'+(run?('Xray '+(st.version?esc(st.version):'')+' · پورت‌ها: ws '+fd(V.ports.ws)+'، xhttp '+fd(V.ports.xhttp)+'، httpupgrade '+fd(V.ports.httpupgrade)+' · آدرس <b dir="ltr">'+esc(V.address||'?')+'</b>'+(V.sni&&V.sni!==V.address?' · SNI <b dir="ltr">'+esc(V.sni)+'</b>':'')+' · ترافیک همه: '+gbfmt(V.total)+' گیگ'):('هسته‌ی Xray خاموش است. با «شروع» هسته دانلود و اجرا می‌شود (فقط بار اول دانلود می‌شود) و برای هر اکانت می‌توانی کانفیگ بسازی.'))+
-  (V.railway?'<br><b>روی Railway پورت‌های دلخواه از بیرون در دسترس نیستند؛ VPN را روی یک سرور واقعی (VPS) اجرا کن.</b>':'')+
-  (st.error?'<br><span class="badge bad">'+esc(st.error)+'</span>':'')+
-  (V.address?'':(on?'<br>آدرس سرور هنوز شناسایی نشده؛ چند لحظه صبر کن یا دامنه را پایین بنویس.':''))+
-  (st.self_signed?'<br><small class="mut">گواهی TLS محلی ساخته شده؛ کلاینت‌ها با allowInsecure وصل می‌شوند. برای گواهی واقعی، مسیرش را پایین بنویس.</small>':'')+
-  '<br><small class="mut">لاگ ترافیک VPN هیچ‌جا نوشته نمی‌شود؛ فقط کارهایی که خودت اینجا انجام می‌دهی یک خط در لاگ می‌گیرند.</small></p>'+
-  '<div class="row"><button class="btn pri" data-a="vpn" data-v="start"'+(run?' disabled':'')+'>'+ic('play')+'شروع</button>'+
-  '<button class="btn" data-a="vpn" data-v="stop"'+(!run?' disabled':'')+'>'+ic('pause')+'خاموش</button>'+
-  '<button class="btn" data-a="vpn" data-v="restart"'+(!run?' disabled':'')+'>'+ic('refresh')+'ری‌استارت هسته</button></div>');
- const fld=(k,t,d)=>'<div class="field"><span><b>'+t+'</b><small>'+d+'</small></span><span class="ctl"><input class="mono" data-k="'+k+'" value="'+esc((S.settings||{})[k]||'')+'"></span></div>';
- const numf=(k,t,d,mn,mx)=>'<div class="field"><span><b>'+t+'</b><small>'+d+'</small></span><span class="ctl"><input type="number" min="'+mn+'" '+(mx?'max="'+mx+'" ':'')+'class="mono" data-k="'+k+'" value="'+esc((S.settings||{})[k]||'')+'"></span></div>';
- const setcard='<section class="card" id="vpset"><h2>تنظیمات سرور</h2><p class="mut">آدرس، پورت‌ها و مسیرها داخل لینک‌های کانفیگ می‌آیند. بعد از ذخیره، هسته خودش از نو پیکربندی می‌شود.</p>'+
-  fld('vpn_domain','آدرس (دامنه)','دامنه‌ای که به این سرور اشاره می‌کند؛ خالی = آیپی خود سرور (خودکار شناسایی می‌شود)')+
-  fld('vpn_sni','SNI','نام TLS داخل لینک‌ها؛ خالی = همان آدرس. برای CDN اسم دامنه را بگذار')+
-  numf('vpn_port_ws','پورت ws+tls','',1,65535)+numf('vpn_port_xh','پورت xhttp+tls','',1,65535)+numf('vpn_port_hu','پورت httpupgrade+tls','',1,65535)+numf('vpn_port_api','پورت API آمار','فقط از خود سرور (۱۲۷.۰.۰.۱)',1,65535)+
-  fld('vpn_path_ws','مسیر ws','')+fld('vpn_path_xh','مسیر xhttp','')+fld('vpn_path_hu','مسیر httpupgrade','')+
-  fld('vpn_cert','فایل گواهی TLS','مسیر cert روی همین سرور؛ خالی = خودکار (گواهی محلی ساخته می‌شود)')+
-  fld('vpn_key','فایل کلید TLS','')+
-  numf('vpn_quota','حجم پیش‌فرض (گیگ)','برای کانفیگ جدید؛ ۰ = بی‌نهایت',0,100000)+numf('vpn_days','اعتبار پیش‌فرض (روز)','برای کانفیگ جدید؛ ۰ = بی‌پایان',0,3650)+
-  '<div class="row" style="margin-top:12px"><span class="sp"></span><button class="btn pri" data-a="vsave">ذخیره تنظیمات</button></div></section>';
- const conf={};rows.forEach(r=>conf[r.account_id]=r);
- const tbl=S.accounts.map(a=>{const r=conf[a.id];
-  if(!r)return['<b>'+esc(a.name)+'</b>'+ownerTag(a),'<span class="badge">بدون کانفیگ</span>','—','—','—','—',
-   '<button class="btn sm pri" data-a="vnew" data-id="'+a.id+'">'+ic('add')+'ساخت کانفیگ</button>'];
-  const s=cstat(r);
-  const links=['ws','xhttp','httpupgrade'].map(k=>'<button class="btn sm" data-a="vlink" data-u="'+r.uuid+'" data-k="'+k+'"'+(r.links&&r.links[k]?'':' disabled')+'>'+k.toUpperCase()+'</button>').join(' ');
-  return['<b>'+esc(a.name)+'</b>'+ownerTag(a),'<span class="badge '+s[0]+'">'+s[1]+'</span>',
-   gbfmt(r.up+r.down)+' گیگ',r.quota_gb>0?fa(Math.round(r.quota_gb*100)/100)+' گیگ':'∞',
-   r.expire_at?fa(Math.max(0,Math.ceil((r.expire_at-now)/86400)))+' روز':'∞',
-   '<button class="btn sm" data-a="vsub" data-u="'+r.uuid+'">ساب</button> '+links,
-   '<button class="btn sm" data-a="vquota" data-u="'+r.uuid+'">ویرایش</button> <button class="btn sm" data-a="vreset" data-u="'+r.uuid+'">صفر</button> <button class="btn sm" data-a="vtoggle" data-u="'+r.uuid+'">'+(r.enabled?'خاموش':'روشن')+'</button> <button class="btn sm bad" data-a="vdel" data-u="'+r.uuid+'">حذف</button>']});
- const tablecard=card('کانفیگ‌های VLESS','<p class="mut">هر اکانت پنل یک کانفیگ با سه پروتکل می‌گیرد: ws+tls، xhttp+tls و httpupgrade+tls. «ساب» همه را یک‌جا برای کلاینت می‌دهد؛ همان لینک import_sub.</p>'+
-  table(['اکانت','وضعیت','ترافیک','حجم','اعتبار','دریافت','مدیریت'],tbl,'اکانتی نیست',[3,4]));
- return status+setcard+tablecard},
 tools(){let c='';
  if(tool==='checks')c='<section class="card"><h2>بررسی لیمیت</h2><p class="mut">هر اکانت واجد روی آخرین کاراکتر /catch می‌فرستد؛ پیام لیمیت یعنی لیمیت‌شده، هر جواب دیگری یعنی آزاد.</p><button class="btn pri" data-a="probe" data-v="start"'+((S.probe&&(S.probe.state==='last'||S.probe.state==='next'))||!S.running?' disabled':'')+'>Check limits</button></section>'+probeCard()+'<section class="card"><h2>فعال‌سازی اکانت‌ها</h2><p class="mut">اکانت‌ها به گروه اضافه می‌شوند و دسترسی لازم را می‌گیرند.</p><button class="btn" data-a="control" data-v="admins"'+(S.busy?' disabled':'')+'>فعال‌سازی اکانت‌ها</button></section>'+
  '<section class="card"><h2>آرشیو جدولی با ربات</h2><p class="mut">ربات کل آرشیو را به گروه جدید ARCHIVE منتقل می‌کند. بعد از تطبیق کامل، لینک آرشیو عوض و گروه قدیمی حذف می‌شود.'+((S.botarchive||{}).state?'<br><b>'+esc(S.botarchive.state)+'</b> · '+fa(S.botarchive.sent||0)+' ارسال · '+fa(S.botarchive.edited||0)+' ویرایش · '+fa(S.botarchive.failed||0)+' ناموفق'+(S.botarchive.rate?' · <span class="badge acc">سرعت '+fa(S.botarchive.rate)+' نوشته در ثانیه</span>':'')+(S.botarchive.wait_left?' · <span class="badge warn">'+fa(S.botarchive.wait_left)+' ثانیه برای تلگرام</span>':'')+(S.botarchive.flood_slow?' · <span class="badge">'+fa(S.botarchive.flood_slow)+' ثانیه فاصله احتیاطی</span>':''):'')+'</p><div class="row"><button class="btn pri" data-a="botarchive" data-v="start">انتقال به آرشیو جدید</button><button class="btn bad" data-a="botarchive" data-v="stop">توقف</button></div></section>';
@@ -1182,7 +1137,7 @@ const LEG={overview:['live'],cleanup:['tools','cleanup'],logs:['tools','logs']};
 /* Real addresses instead of #hashes: /live, /acc/7/catch/mode, /collection/<anime>, /tools/logs, /settings/speed */
 const ACC_SEC={codes:'codes',mode:'catch/mode',speed:'speed',actions:'actions',chars:'catches'};
 const TOOLS=['checks','cleanup','logs'],STABS=['speed','conn','catch','rotate','emoji','look'];
-let asec='',asecJump=false,xarg='',xpar='',inApp=false,vpPending=null;const XPAGES=['market','char','anime'],OFFPAGES=['collection','anime','char'];
+let asec='',asecJump=false,xarg='',xpar='',inApp=false;const XPAGES=['market','char','anime'],OFFPAGES=['collection','anime','char'];
 function pathNow(){
   if(page==='account')return '/acc/'+(openAid||'all')+(asec?'/'+ACC_SEC[asec]:'');
   if(page==='char'||page==='anime')return '/'+page+'/'+encodeURIComponent(xarg);
@@ -1215,7 +1170,7 @@ function secJump(){if(!asecJump)return;const el=$('#acctpage [data-sec="'+asec+'
   if(!ACCT.loading)asecJump=false;el.scrollIntoView({block:'start',behavior:RM.matches?'auto':'smooth'})}
 /* ---------- events ---------- */
 const ACT={
-page(v){if(v==='more'){layer('drawer more','<div class="mh"><h2>بیشتر</h2><button class="btn ibtn sm" data-a="close" aria-label="بستن">'+ic('close')+'</button></div><div class="mgrid"><button class="mtile mkfeat" data-a="page" data-v="market"><span class="mi">'+(window.CP&&CP.pirateLogo||ic('pirate'))+'</span><span><b>بلک مارکت</b><small>انتقال کاراکتر بین اکانت‌ها، پشت‌سرهم و خودکار</small></span></button><button class="mtile'+(page==='gifts'?' on':'')+'" data-a="page" data-v="gifts"><span class="mi">'+ic('gift')+'</span><b>گیفت</b><small>ارسال و پیگیری گیفت</small></button><button class="mtile'+(page==='vpn'?' on':'')+'" data-a="page" data-v="vpn"><span class="mi">'+ic('shield')+'</span><b>VPN</b><small>کانفیگ‌های VLESS روی Xray</small></button><button class="mtile'+(page==='tools'?' on':'')+'" data-a="page" data-v="tools"><span class="mi">'+ic('tool')+'</span><b>ابزارها</b><small>بررسی، پاک‌سازی، لاگ</small></button><button class="mtile'+(page==='settings'?' on':'')+'" data-a="page" data-v="settings"><span class="mi">'+ic('settings')+'</span><b>تنظیمات</b><small>اتصال، سرعت، ظاهر</small></button><button class="mtile" data-a="themes"><span class="mi">'+ic('themes')+'</span><b>تم</b><small>رنگ و پس‌زمینه</small></button><button class="mtile bad" data-a="forget"><span class="mi">'+ic('out')+'</span><b>خروج</b><small>حذف توکن از این دستگاه</small></button></div>');return}go(v)},
+page(v){if(v==='more'){layer('drawer more','<div class="mh"><h2>بیشتر</h2><button class="btn ibtn sm" data-a="close" aria-label="بستن">'+ic('close')+'</button></div><div class="mgrid"><button class="mtile mkfeat" data-a="page" data-v="market"><span class="mi">'+(window.CP&&CP.pirateLogo||ic('pirate'))+'</span><span><b>بلک مارکت</b><small>انتقال کاراکتر بین اکانت‌ها، پشت‌سرهم و خودکار</small></span></button><button class="mtile'+(page==='gifts'?' on':'')+'" data-a="page" data-v="gifts"><span class="mi">'+ic('gift')+'</span><b>گیفت</b><small>ارسال و پیگیری گیفت</small></button><button class="mtile'+(page==='tools'?' on':'')+'" data-a="page" data-v="tools"><span class="mi">'+ic('tool')+'</span><b>ابزارها</b><small>بررسی، پاک‌سازی، لاگ</small></button><button class="mtile'+(page==='settings'?' on':'')+'" data-a="page" data-v="settings"><span class="mi">'+ic('settings')+'</span><b>تنظیمات</b><small>اتصال، سرعت، ظاهر</small></button><button class="mtile" data-a="themes"><span class="mi">'+ic('themes')+'</span><b>تم</b><small>رنگ و پس‌زمینه</small></button><button class="mtile bad" data-a="forget"><span class="mi">'+ic('out')+'</span><b>خروج</b><small>حذف توکن از این دستگاه</small></button></div>');return}go(v)},
 close,themes(){close();openThemes()},market(){close();go('market')},xback(){if(inApp)history.back();else go(xpar&&xpar!=='live'?xpar:'market')},
 wallset(v,t){setWallOpt(t.dataset.k2,+v);saveWall()},wallstep(v){stepWall(+v)},wallcenter(){moveWall(50,50);saveWall()},
 wallpick(v){if((v||null)!==WALL.active)pickWall(v||null)},wallreload(){WALL.err='';WALL.list=null;redraw();loadWalls()},
@@ -1256,17 +1211,6 @@ xfer(v,t){let body,who;
   (ext?'<p>لینک فعلی پنل باطل می‌شود و تا ورود اکانت جدید از ربات، پنل قفل است.</p>':'<label class="row" style="margin-top:10px"><input type="checkbox" id="xfer-link"> لینک فعلی پنل هم باطل شود</label>'),run,'TRANSFER')},
 account(v,t){const id=t.dataset.id,run=()=>{go('accounts');act(t,()=>api('/api/account/'+id+'/'+v,{}),'انجام شد')};v==='delete'?confirmBox('حذف اکانت','اکانت از پنل حذف و از تلگرام logout می‌شود.',run):run()},
 botarchive(v,t){const go=()=>act(t,()=>api('/api/botarchive/'+v,{}),'انجام شد');if(v==='start')return confirmBox('انتقال آرشیو','بعد از تطبیق کامل، گروه آرشیو قدیمی برای همیشه حذف می‌شود.',go);go()},
-vpn(v,t){act(t,()=>api('/api/vpn/'+v,{}),'انجام شد')},
-vsave(v,t){const body={};$$('#vpset [data-k]').forEach(i=>body[i.dataset.k]=i.value);act(t,()=>api('/api/settings',body),'ذخیره شد')},
-vnew(v,t){const id=+t.dataset.id;vpForm('ساخت کانفیگ جدید',async()=>{await api('/api/vpn/create',{account_id:id,quota:+$('#vq').value||0,days:+$('#vd').value||0})},'کانفیگ ساخته شد')},
-vquota(v,t){const u=t.dataset.u,r=((S.vpn||{}).rows||[]).find(x=>x.uuid===u)||{},rem=r.expire_at?Math.max(1,Math.ceil((r.expire_at-Date.now()/1000)/86400)):0;
- vpForm('ویرایش حجم و اعتبار',async()=>{await api('/api/vpn/quota',{uuid:u,quota:+$('#vq').value||0,days:+$('#vd').value||0})},'ذخیره شد',r.quota_gb,rem)},
-vok(v,t){const p=vpPending;vpPending=null;if(!p)return;act(t,p.fn,p.msg)},
-vsub(v,t){gcopy(location.origin+'/api/vpn/sub/'+t.dataset.u)},
-vlink(v,t){const r=((S.vpn||{}).rows||[]).find(x=>x.uuid===t.dataset.u);gcopy(r&&r.links&&r.links[t.dataset.k]||'')},
-vdel(v,t){const u=t.dataset.u;confirmBox('حذف کانفیگ','این کانفیگ برای همیشه حذف می‌شود و ساب‌لینکش هم می‌میرد.',()=>act(t,()=>api('/api/vpn/delete',{uuid:u}),'حذف شد'))},
-vreset(v,t){const u=t.dataset.u;confirmBox('صفر کردن ترافیک','شمارنده‌ی ترافیک این کانفیگ صفر و کانفیگ دوباره فعال می‌شود.',()=>act(t,()=>api('/api/vpn/reset',{uuid:u}),'انجام شد'))},
-vtoggle(v,t){act(t,()=>api('/api/vpn/toggle',{uuid:t.dataset.u}),'انجام شد')},
  gift(v,t){const go=()=>act(t,()=>api('/api/gifts/'+v,{levels:[...giftLevels]}),'انجام شد');
  if(v==='start'){if(!giftLevels.size)return toast('حداقل یک سطح انتخاب کن',1);return confirmBox('شروع گیفت','کاراکترهای '+[...giftLevels].join(' + ')+' از اکانت‌ها به اکانت GOD منتقل می‌شوند. این کار برگشت‌پذیر نیست.',go)}go()},
 clean(v,t){if(v==='cancel')return act(t,()=>api('/api/cleanup/cancel',{}),'انجام شد');if(!csel.size)return toast('اکانتی انتخاب نشده',1);

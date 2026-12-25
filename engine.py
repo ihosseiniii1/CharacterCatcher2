@@ -19,7 +19,6 @@ import cleanup
 import follow
 import botarchive
 import gifts
-import host
 import joins
 import mirror
 import parsing
@@ -28,7 +27,6 @@ import rotation
 import multigroup
 import supreme
 import tz
-import vpn
 from balance import join_level, pick
 from db import seal, unseal
 
@@ -168,8 +166,6 @@ class Engine:
         self.check_task, self.status_report = None, None
         self.bot = None                     # the panel's control bot (set by app.py)
         self.botarchive_stats = {}
-        self.vpn_stats = {}                 # what the VPN page shows about Xray (see vpn.py)
-        self.vpn_proc = None
         self.copy_now = asyncio.Event()     # set = the bot archive looks at once (see botarchive.py)
         self.copy_dirty, self.copy_fails = set(), {}
         self.mirror_lock = asyncio.Lock()   # one archive comparison at a time (see mirror.py)
@@ -181,7 +177,6 @@ class Engine:
         self.clean_task = None
         self.running = False
         self.logs = collections.deque(maxlen=300)
-        self._logf = None                   # data/panel.log on the server (every log line also lands here)
         self.job = None              # admin setup task
         self.worker = None
         self.warmup = None
@@ -234,29 +229,11 @@ class Engine:
             self.watch = asyncio.create_task(self.watchdog())
         if not self.side_tasks:
             self.side_tasks = [asyncio.create_task(profiles.loop(self)), asyncio.create_task(mirror.loop(self)),
-                               asyncio.create_task(botarchive.loop(self)), asyncio.create_task(vpn.loop(self))]
+                               asyncio.create_task(botarchive.loop(self))]
 
     def log(self, msg):
         self.logs.append(f"{tz.stamp()}  {msg}")
         print(msg, flush=True)
-        self.log_file(msg)
-
-    def log_file(self, msg):
-        """Every line also lands in data/panel.log on the server, stamped in Tehran time,
-        rotated once at ~8 MB (the old file stays as panel.log.old)."""
-        try:
-            path = os.path.join(host.DATA_DIR, "panel.log")
-            if self._logf is None:
-                self._logf = open(path, "a", encoding="utf-8")
-            if self._logf.tell() > 8_000_000:
-                self._logf.close()
-                self._logf = None
-                os.replace(path, path + ".old")
-                self._logf = open(path, "a", encoding="utf-8")
-            self._logf.write(f"{tz.now().strftime('%Y-%m-%d %H:%M:%S')}  {msg}\n")
-            self._logf.flush()
-        except OSError:
-            pass
 
     def spawn_bg(self, coro):
         task = asyncio.create_task(coro)
@@ -2518,10 +2495,8 @@ class Engine:
         if track is not None:
             track["sent"] = True
         self.cmds[sent.id] = (aid, spawn_id)
-        acc_name = (self.db.account(aid) or {}).get("name", str(aid))
         self.feed_add("cmd", key=sent.id, msg=sent.id, reply=spawn_id, text=" ".join(command.split())[:120],
-                      by=acc_name)
-        self.log(f"📤 {acc_name} sent {' '.join(command.split())[:80]}")
+                      by=(self.db.account(aid) or {}).get("name", ""))
         while len(self.cmds) > 500:
             self.cmds.popitem(last=False)
         name = self.first_names.get(aid, "")
