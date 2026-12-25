@@ -12,7 +12,7 @@ import card
 import joins
 import parsing
 
-PAUSE = 0.8         # seconds between two archive messages; a FloodWait is waited out
+PAUSE = 0.2         # seconds between two archive messages; a FloodWait is waited out
 MAX_WAIT = 300      # a longer FloodWait stops the archive until it is restarted
 
 

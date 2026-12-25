@@ -41,9 +41,8 @@ def lines_of(info):
     rows.append(("👤 Caught by", info["catcher"] or "Unknown", "catcher"))
     if info.get("gifted") is not None:
         rows.append(("🎁 Gifted to", info["gifted"] or "?", "gifted"))
-    status = info.get("status") or ("SOLD" if info.get("gifted") is not None else None)
-    if status:
-        rows.append((("🟩" if status == "GIFTED" else "🟥") + " Status", status, None))
+    status = info.get("status") or ("SOLD" if info.get("gifted") is not None else "CATCHED")
+    rows.append(({"GIFTED": "🟩", "SOLD": "🟥"}.get(status, "🟦") + " Status", status, None))
     return rows
 
 
@@ -191,7 +190,7 @@ def info_of(message):
             info["catcher"] = line.split(":", 1)[1].strip()
         elif "gifted to:" in plain:
             info["gifted"] = line.split(":", 1)[1].strip()
-        elif "status:" in plain:
+        elif "status:" in plain and "catched" not in plain:     # CATCHED = still held: no mark to read
             info["status"] = "GIFTED" if "gifted" in plain else "SOLD"
     if info["status"] is None and info["gifted"] is not None:
         info["status"] = "SOLD"
@@ -212,11 +211,17 @@ async def find(client, target, char_id):
     """The archive messages of one character, newest first. Telegram's search is asked first; it may
     not look inside tables, so the whole archive is also indexed (once, then only what is new)."""
     char_id, done = str(char_id), set()
+    chat = utils.get_peer_id(target)
+    known = sorted(_index.get(chat, (0, {}))[1].get(char_id, ()), reverse=True)
+    if known:       # already indexed: read straight by id, no search and no scan
+        for msg in await client.get_messages(target, ids=known):
+            if msg is not None and info_of(msg)["char_id"] == char_id:
+                done.add(msg.id)
+                yield msg
     async for msg in client.iter_messages(target, search=char_id, limit=200):
-        if info_of(msg)["char_id"] == char_id:
+        if msg.id not in done and info_of(msg)["char_id"] == char_id:
             done.add(msg.id)
             yield msg
-    chat = utils.get_peer_id(target)
     entry = _index.setdefault(chat, [0, {}, asyncio.Lock()])
     async with entry[2]:            # one reader at a time; the others then only read what is new
         newest = entry[0]

@@ -1410,7 +1410,7 @@ if('serviceWorker' in navigator&&window.isSecureContext)navigator.serviceWorker.
 setInterval(()=>{if(tok&&S&&!document.hidden&&!busy)load().catch(()=>{})},3000);
 /* bridge for market.js: a tap on a character opens its profile; the picture viewer stays reachable from there */
 const viewPicture=openViewer;
-window.CP={get S(){return S},metaGet,metaPut,charsSave,charsSaved,api,esc,toast,go,animeSlug,viewer:viewPicture,profile:null,LOGO,header:()=>header(),get page(){return page},get arg(){return xarg},setArg(v){xarg=v;history.replaceState(null,'',pathNow())},setPar(v){xpar=v},
+window.CP={get S(){return S},confirm:confirmBox,metaGet,metaPut,charsSave,charsSaved,api,esc,toast,go,animeSlug,viewer:viewPicture,profile:null,LOGO,header:()=>header(),get page(){return page},get arg(){return xarg},setArg(v){xarg=v;history.replaceState(null,'',pathNow())},setPar(v){xpar=v},
  ic,tierIc,rb,fa,inFx,outFx,FX,fly,RM,EASE_IN,EASE_OUT,PILL,place,loadPic,getImage,IMG,closeViewer,
  get lite(){return document.documentElement.classList.contains('lite')}};
 openViewer=(list,i,el)=>{const c=list&&list[i],t=c&&(c.char_id||c.base);t&&CP.profile?(CP.remember(list),CP.profile(t,list.map(x=>x.char_id||x.base).filter(Boolean),el)):viewPicture(list,i,el)};

@@ -65,6 +65,30 @@ async def online(engine, aid):
     return client
 
 
+def group_plan(engine, data):
+    """Every copy that panel accounts (other than the destination) still hold of one anime, or of one
+    character with all its variants. -> [(acc_row, [char_id, ...])]; an ID repeats once per copy."""
+    anime = str(data.get("anime") or "").strip()
+    name = str(data.get("character") or "").strip()
+    if anime:
+        where, args = "anime=? COLLATE NOCASE", (anime,)
+    elif name:
+        base = parsing.base_name(name)
+        if base and engine.db.rows("SELECT 1 FROM history WHERE base=? LIMIT 1", (base,)):
+            where, args = "base=?", (base,)
+        else:
+            where, args = "name=? COLLATE NOCASE", (name,)
+    else:
+        return []
+    held = {}
+    for r in engine.db.rows("SELECT account_id,char_id FROM history WHERE COALESCE(gifted,0)=0 AND "
+                            f"COALESCE(char_id,'')!='' AND {where} ORDER BY at", args):
+        held.setdefault(r["account_id"], []).append(str(r["char_id"]))
+    target = target_tg(engine.db.rows)
+    accs = {a["id"]: a for a in engine.db.rows("SELECT * FROM accounts WHERE enabled=1")}
+    return [(accs[aid], ids) for aid, ids in held.items() if aid in accs and accs[aid]["tg_id"] != target]
+
+
 def resolve_plan(engine, data):
     """-> ([(acc_row, [char_id, ...])], [ids nobody holds]) from the request body.
     {items: [{aid, ids}]} / {from, ids} name the sources; {char_ids: [...]} lets the brain pick them."""
@@ -107,7 +131,11 @@ async def start(engine, data):
         raise ValueError("یک انتقال در حال انجام است")
     if engine.gift_task and not engine.gift_task.done():
         raise ValueError("گیفت گروهی در حال اجراست؛ اول آن را متوقف کنید")
-    plan, missing = resolve_plan(engine, data or {})
+    data = data or {}
+    if data.get("anime") or data.get("character"):
+        plan, missing = group_plan(engine, data), []
+    else:
+        plan, missing = resolve_plan(engine, data)
     if missing:
         raise ValueError("این کاراکترها الان در هیچ اکانتی موجود نیستند (یا قبلاً گیفت شده‌اند): "
                          + "، ".join(missing[:10]) + (" …" if len(missing) > 10 else ""))
@@ -452,12 +480,17 @@ def register(app, engine, db, wait):
         return jsonify(accounts=rows, target=target_tg(db.read), busy=busy(engine),
                        job=dict(getattr(engine, "market", {})))
 
+    @app.get("/api/market/group")
+    def market_group():
+        plan = group_plan(engine, request.args)
+        return jsonify(total=sum(len(i) for _, i in plan), accounts=len(plan))
+
     @app.get("/api/market/stock")
     def market_stock():
         return jsonify(items=db.read(
             "SELECT char_id,MAX(name) AS name,MAX(rarity) AS rarity,MAX(anime) AS anime,COUNT(*) AS n FROM history "
             "WHERE account_id=? AND COALESCE(gifted,0)=0 AND COALESCE(char_id,'')!='' GROUP BY char_id "
-            "ORDER BY MAX(at) DESC LIMIT 2000", (request.args.get("aid", 0, type=int),)))
+            "ORDER BY MAX(at) DESC", (request.args.get("aid", 0, type=int),)))
 
     @app.post("/api/market/<action>")
     def market_action(action):

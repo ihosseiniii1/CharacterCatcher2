@@ -1,6 +1,6 @@
 /* Catch Panel service worker: the panel itself opens without a network. Pictures and lists live in the
    browser's IndexedDB (see panel.html); API, picture and full-view (/view/) requests are never touched here. */
-const SHELL = 'cp-shell-v4', FONTS = 'cp-fonts-v1';
+const SHELL = 'cp-shell-v5', FONTS = 'cp-fonts-v1';
 const ASSETS = ['/', '/market.js', '/manifest.webmanifest', '/icon.svg'];
 
 self.addEventListener('install', e => {

@@ -12,8 +12,9 @@ from telethon import errors, functions
 
 import botarchive
 import card
+import pacer
 
-PARALLEL = 3        # archive edits at the same moment
+PARALLEL = pacer.PARALLEL        # archive edits at the same moment
 MAX_WAIT = 300
 
 
@@ -74,20 +75,15 @@ async def write(engine, owner, target, msg, info, to_tg):
 
 
 async def safe_write(engine, owner, target, msg, info, to_tg):
-    for attempt in (1, 2):
-        try:
-            await write(engine, owner, target, msg, info, to_tg)
-            return True
-        except errors.MessageNotModifiedError:
-            return True
-        except errors.FloodWaitError as e:
-            if attempt == 2 or e.seconds > MAX_WAIT:
-                engine.log(f"📝 Archive edit postponed (FloodWait {e.seconds}s)")
-                return False
-            await asyncio.sleep(e.seconds + 1)
-        except Exception as e:
-            engine.log(f"📝 Archive message {msg.id} not edited ({type(e).__name__}: {e})")
-            return False
+    try:
+        await pacer.of(engine).run(lambda: write(engine, owner, target, msg, info, to_tg), max_wait=MAX_WAIT)
+        return True
+    except errors.MessageNotModifiedError:
+        return True
+    except errors.FloodWaitError as e:
+        engine.log(f"📝 Archive edit postponed (FloodWait {e.seconds}s)")
+    except Exception as e:
+        engine.log(f"📝 Archive message {msg.id} not edited ({type(e).__name__}: {e})")
     return False
 
 

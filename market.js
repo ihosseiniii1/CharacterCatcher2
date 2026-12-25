@@ -149,6 +149,7 @@ function pfStats(L,fresh){const d=L.s.d,box=R(L,'stats');
 function pfActs(L){const d=L.s.d,m=M.st,id=L.s.id,to=m&&m.accounts.find(a=>a.tg_id===m.target),can=to&&d&&d.holders.find(h=>h.id!==to.id);
   R(L,'acts').innerHTML=(can?'<button class="btn pri" data-x="one" data-v="'+can.id+'"'+(m.busy?' disabled':'')+'>'+ic('gift')+'ارسال به '+esc(to.name)+'</button>':'')
   +(!L.s.name&&d&&d.base?'<button class="btn" data-x="prof" data-v="'+esc(d.base)+'">'+ic('users')+'پروفایل کاراکتر (همه‌ی واریانت‌ها)</button>':'')
+  +(d&&(L.s.name||d.base||d.name)?'<button class="btn" data-x="allchar">'+ic('gift')+'انتقال کل این شخصیت</button>':'')
   +'<button class="btn" data-x="full">'+ic('full')+'ویو کامل</button><button class="btn" data-x="save">'+DL+'دانلود</button><button class="btn" data-x="copy" data-v="'+esc(id)+'">'+CPY+'<span class="mono">ID '+esc(id)+'</span></button>'}
 function pfBody(L,fresh){const box=R(L,'body');if(!box)return;const d=L.s.d,tab=L.s.tab,m=M.st,to=m&&m.accounts.find(a=>a.tg_id===m.target);
   $$('[data-x=tab]',L.el).forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===tab));
@@ -224,6 +225,7 @@ function anTop(L){const a=L.s.items,cnt={};a.forEach(c=>{const k=lv(c.rarity)||'
   setTopInfo(L,'انیمه',anExtra(L));
   R(L,'top').innerHTML='<div class="xfan">'+fanIds(L).map(pic).join('')+'</div><h1 class="xc0">'+esc(L.s.name)+'</h1>'
    +'<div class="xstats"><div><b data-n="'+a.length+'">0</b>کاراکتر</div><div><b data-n="'+a.reduce((s,c)=>s+(c.n||0),0)+'">0</b>ثبت‌شده</div><div><b data-n="'+rare+'">0</b>کمیاب</div></div>'
+    +'<div class="xacts" style="justify-content:center;margin:12px 0"><button class="btn pri" data-x="allanime" style="flex:0 1 320px">'+ic('gift')+'انتقال کل این انیمه</button></div>'
    +(tabs.length>2?'<div class="xtabs"><div class="seg">'+PILL+tabs.map(([k,n,c])=>'<button data-x="rar" data-v="'+k+'" aria-pressed="'+(L.s.rar===k)+'">'+n+' <small class="mut">'+fa(c)+'</small></button>').join('')+'</div></div>':'');
   $$('.xstats b',R(L,'top')).forEach(b=>count(b,b.dataset.n));observePics(R(L,'top'));
   $$('.xfan .pic',L.el).forEach((p,i)=>anim(p,[{opacity:0,translate:'0 30px'},{opacity:1,translate:'0'}],{duration:520,delay:i*70}));
@@ -290,6 +292,15 @@ async function send(from,ids){
   try{await api('/api/market/send',{from,ids});M.sel.clear();toast('انتقال شروع شد');await mkRefresh();
     const L=cur('market');if(L){$$('.char.picked',L.el).forEach(c=>c.classList.remove('picked'));dock(L)}else go('market')}
   catch(e){fail(e)}}
+async function sendAll(kind,name){        // every copy of one anime / one character, from all accounts at once
+  try{const [n,m]=await Promise.all([api('/api/market/group?'+kind+'='+encodeURIComponent(name)),getMarket(true)]);
+    if(!m)return;if(m.busy)return toast('یک انتقال در حال انجام است',1);
+    if(!n.total)return toast('کاراکتری برای انتقال نیست',1);
+    const to=m.accounts.find(a=>a.tg_id===m.target);
+    CP.confirm(kind==='anime'?'انتقال کل انیمه':'انتقال کل شخصیت',
+      fa(n.total)+' کاراکتر از '+fa(n.accounts)+' اکانت به '+esc(to?to.name:String(m.target))+' منتقل می‌شود. ادامه؟',
+      ()=>api('/api/market/send',{[kind]:name}).then(()=>{toast('انتقال شروع شد');go('market')}).catch(fail))}
+  catch(e){fail(e)}}
 async function sendSel(){                 // several accounts hand their characters over in ONE group
   const items=[];M.sel.forEach((s,aid)=>{if(s.size)items.push({aid,ids:[...s]})});
   if(!items.length)return;
@@ -314,6 +325,8 @@ document.addEventListener('click',e=>{
    case'tab':if(L.s.tab!==v){L.s.tab=v;pfBody(L);anim(R(L,'body'),FX.rise,{duration:300});requestAnimationFrame(()=>CP.place())}break;
    case'retry':L.s.err='';pfBody(L);pfLoad(L,true);break;
    case'one':{const d=L.s.d,h=d&&L.s.name&&(d.holders||[]).find(x=>x.id===+v);send(+v,h&&h.ids&&h.ids.length?h.ids:[L.s.cid||L.s.id]);break}
+   case'allchar':{const d=L.s.d;d&&sendAll('character',L.s.name?L.s.id:(d.base||d.name));break}
+   case'allanime':sendAll('anime',L.s.name);break;
    case'rar':if(L.s.rar!==v){L.s.rar=v;L.s.lim=120;$$('[data-x=rar]',L.el).forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===v));requestAnimationFrame(()=>CP.place());anGrid(L,true)}break;
    case'fanedit':fanEdit(L,!L.s.edit);break;
    case'fanreset':L.s.pick=[];fanDock(L);fanPaint(L);$$('.char.picked',L.el).forEach(c=>c.classList.remove('picked'));break;
@@ -323,14 +336,14 @@ document.addEventListener('click',e=>{
    case'more':if(L.kind==='anime'){L.s.lim+=120;anGrid(L)}else{M.lim+=120;mkGrid(L)}break;
    case'src':if(M.src!==+v){M.src=+v;$$('[data-x=src]',L.el).forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===v));dock(L);mkStock(L)}break;   // selections survive the switch
    case'pick':{let s=M.sel.get(M.src);if(!s){s=new Set();M.sel.set(M.src,s)}
-     if(s.has(v))s.delete(v);else{if(totalSel()>=50)return toast('حداکثر ۵۰ کاراکتر در هر انتقال',1);s.add(v)}
+     if(s.has(v))s.delete(v);else s.add(v);
      t.closest('.char').classList.toggle('picked',s.has(v));dock(L);break}
    case'all':{let s=M.sel.get(M.src);if(!s){s=new Set();M.sel.set(M.src,s)}
      const vis=(L.s.all||[]),every=vis.length&&vis.every(c=>s.has(c.char_id));
-     if(every)vis.forEach(c=>s.delete(c.char_id));else{let room=50-totalSel();vis.forEach(c=>{if(!s.has(c.char_id)&&room>0){s.add(c.char_id);room--}})}
+     if(every)vis.forEach(c=>s.delete(c.char_id));else vis.forEach(c=>s.add(c.char_id));
      $$('.char',R(L,'grid')).forEach(c=>c.classList.toggle('picked',s.has(c.dataset.id)));dock(L);break}
    case'clear':M.sel.clear();$$('.char.picked',L.el).forEach(c=>c.classList.remove('picked'));dock(L);break;
-   case'manual':{let s=M.sel.get(M.src);if(!s){s=new Set();M.sel.set(M.src,s)}if(totalSel()<50){s.add(M.q);dock(L)}break}
+   case'manual':{let s=M.sel.get(M.src);if(!s){s=new Set();M.sel.set(M.src,s)}s.add(M.q);dock(L);break}
    case'send':sendSel();break;
    case'cancel':api('/api/market/cancel',{}).then(mkRefresh).catch(fail);break}});
 let qT=0;

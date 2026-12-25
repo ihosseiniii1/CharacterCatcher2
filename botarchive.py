@@ -21,14 +21,14 @@ from telethon.tl import functions
 import archive
 import card
 import host
+import pacer
 import parsing
 
 TITLE = "ARCHIVE"
 MEMBER = 338266658
-PAUSE = 1.0             # Telegram answers with a FloodWait when this is too fast; it is waited out
-AHEAD = 6               # pictures carried to the bot ahead of their turn
+AHEAD = 12              # pictures carried to the bot ahead of their turn
 BACKUP = os.path.join(host.DATA_DIR, "old_archive_backup.jsonl")
-POLL = 20               # new catches are looked for this often
+POLL = 5                # new catches are looked for this often
 FULL_EVERY = 900        # the whole source is compared this often (edits made meanwhile)
 TRIES = 5               # a message that fails this often is passed over until the next full comparison
 
@@ -60,9 +60,14 @@ def owns(engine, target):
 
 async def bot_peer(engine):
     group = saved_group(engine)
+    known = getattr(engine, "bot_peer_known", None)
+    if known and known[0] is engine.bot and known[1] == group.channel_id:
+        return known[2]
     # A bot may address a channel it is in with an empty access hash to learn the real one.
     found = await engine.bot(functions.channels.GetChannelsRequest([types.InputChannel(group.channel_id, 0)]))
-    return types.InputPeerChannel(group.channel_id, found.chats[0].access_hash)
+    peer = types.InputPeerChannel(group.channel_id, found.chats[0].access_hash)
+    engine.bot_peer_known = (engine.bot, group.channel_id, peer)
+    return peer
 
 
 async def post_new(engine, owner, target, info, media, catcher_id):
@@ -121,8 +126,8 @@ async def ensure_group(engine, owner):
         engine.db.set("bot_archive", f"{chat.id}:{chat.access_hash}")      # saved first: never made twice
         engine.db.set("bot_archive_ready", "")
         engine.log(f"🗂 New group {TITLE} created")
-    me = await engine.bot.get_me()
     if engine.db.settings().get("bot_archive_ready") != "1":
+        me = await engine.bot.get_me()
         if not await invite(owner, group, await owner.get_input_entity(me.username)):
             raise ValueError("The panel bot could not be added to the new archive group")
         await add_member(engine, owner, group)
@@ -177,8 +182,12 @@ async def post(engine, owner, peer, src, message, info, who, ready=None):
                  if isinstance(u, types.UpdateMessageID)), getattr(result, "id", 0))
 
 
-async def change(engine, owner, peer, dst_id, message, info, who):
-    media = await carry_media(engine, owner, peer, card.media_of(message))
+async def change(engine, owner, peer, dst_id, message, info, who, mine=None):
+    # The copy already has the picture: it is used again, nothing is downloaded or uploaded.
+    mine = mine or await engine.bot.get_messages(peer, ids=dst_id)
+    media = card.media_of(mine) if mine else None
+    if media is None:
+        media = await carry_media(engine, owner, peer, card.media_of(message))
     try:
         await engine.bot(functions.messages.EditMessageRequest(
             peer=peer, id=dst_id, rich_message=rich_of(info, who, media)))
@@ -186,7 +195,7 @@ async def change(engine, owner, peer, dst_id, message, info, who):
         pass
 
 
-async def copy_one(engine, owner, peer, src, message, done, ready=None):
+async def copy_one(engine, owner, peer, src, message, done, ready=None, mine=None):
     """Post or update one source message. -> True when the source is in step afterwards."""
     found = record_of(message)
     if found is None:
@@ -196,28 +205,67 @@ async def copy_one(engine, owner, peer, src, message, done, ready=None):
     if old and old[1] == sig:
         return True
     stats = engine.botarchive_stats
-    while True:
-        try:
-            if old is None:
-                dst_id = await post(engine, owner, peer, src, message, info, who, ready)
-                ready = None
-                stats["sent"] = stats.get("sent", 0) + 1
-            else:
-                dst_id = old[0]
-                if dst_id:
-                    await change(engine, owner, peer, dst_id, message, info, who)
-                    stats["edited"] = stats.get("edited", 0) + 1
-            break
-        except errors.FloodWaitError as e:
-            stats["state"] = f"Waiting {e.seconds}s"
-            await asyncio.sleep(e.seconds + 1)
+    dst_id = old[0] if old else None
+    if old is None or dst_id:
+        def waiting(seconds):
+            stats["state"] = f"Waiting {seconds}s"
+
+        async def write():
             if not on(engine):
-                return False
+                return None
             stats["state"] = "Copying"
+            if old is None:
+                return await post(engine, owner, peer, src, message, info, who, ready)
+            await change(engine, owner, peer, dst_id, message, info, who, mine)
+            return dst_id
+
+        result = await pacer.of(engine).run(write, on_wait=waiting)
+        if result is None:
+            return False
+        dst_id = result
+        kind = "sent" if old is None else "edited"
+        stats[kind] = stats.get(kind, 0) + 1
     engine.db.run("INSERT OR REPLACE INTO botcopy VALUES(?,?,?,?,?)", (src, peer.channel_id, message.id, dst_id, sig))
     done[message.id] = (dst_id, sig)
-    await asyncio.sleep(PAUSE)
     return True
+
+
+async def edit_many(engine, owner, peer, src, messages, done):
+    """Changes need no order, so they are written side by side. -> True when none has to be tried again."""
+    changed = []
+    for message in messages:
+        found = record_of(message)
+        if found and done[message.id][1] != found[2]:
+            changed.append(message)
+    if not changed:
+        return True
+    ids = [done[m.id][0] for m in changed if done[m.id][0]]
+    mine = {m.id: m for m in (await engine.bot.get_messages(peer, ids=ids) if ids else []) if m}
+    stats = engine.botarchive_stats
+
+    async def one(message):
+        try:
+            return await copy_one(engine, owner, peer, src, message, done, mine=mine.get(done[message.id][0]))
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            if "RICH_MESSAGE" in str(e).upper():
+                raise
+            fails = engine.copy_fails[message.id] = engine.copy_fails.get(message.id, 0) + 1
+            engine.log(f"🗂 Message {message.id} not updated ({type(e).__name__}: {e}); try {fails}")
+            if fails < TRIES:
+                engine.copy_dirty.add(message.id)
+                return False
+            stats["failed"] = stats.get("failed", 0) + 1
+            return True
+
+    ok = True
+    for i in range(0, len(changed), pacer.PARALLEL * 2):     # in small groups, so "stop" works quickly
+        if not on(engine):
+            return False
+        results = await asyncio.gather(*(one(m) for m in changed[i:i + pacer.PARALLEL * 2]))
+        ok = all(results) and ok
+    return ok
 
 
 # ---------- the loop ----------
@@ -236,13 +284,14 @@ async def sync(engine, full):
     done = {r["src_id"]: (r["dst_id"], r["sig"]) for r in engine.db.rows(
         "SELECT src_id,dst_id,sig FROM botcopy WHERE src=? AND dst=?", (src, peer.channel_id))}
     dirty, engine.copy_dirty = engine.copy_dirty, set()
+    in_step = True
     if dirty and not full:
-        for message in await owner.get_messages(source, ids=sorted(dirty)):
-            if message is not None and message.id in done:
-                await copy_one(engine, owner, peer, src, message, done)
+        found = await owner.get_messages(source, ids=sorted(dirty))
+        in_step = await edit_many(engine, owner, peer, src, [m for m in found if m and m.id in done], done)
     stats["state"] = "Copying"
     start = 0 if full else max(done, default=0)
-    gate = asyncio.Semaphore(3)
+    gate = asyncio.Semaphore(6)
+    old = []            # already copied: compared and updated together
 
     async def fetch(message):
         async with gate:
@@ -269,14 +318,22 @@ async def sync(engine, full):
         async for message in owner.iter_messages(source, reverse=True, min_id=start, wait_time=0):
             if not on(engine):
                 return
-            new = message.id not in done and record_of(message) is not None
+            if message.id in done:
+                old.append(message)
+                if len(old) >= 100:
+                    in_step = await edit_many(engine, owner, peer, src, old, done) and in_step
+                    old = []
+                continue
+            new = record_of(message) is not None
             queue.append((message, asyncio.ensure_future(fetch(message)) if new else None))
             if len(queue) >= AHEAD and not await step(*queue.popleft()):
                 return
         while queue:
             if not on(engine) or not await step(*queue.popleft()):
                 return
-        stats["state"] = "Active"
+        in_step = await edit_many(engine, owner, peer, src, old, done) and in_step
+        if on(engine):
+            stats["state"] = "Active" if in_step else "Retrying"
     finally:
         left = [task for _, task in queue if task]
         for task in left:
