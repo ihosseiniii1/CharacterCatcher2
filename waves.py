@@ -2,7 +2,7 @@
 ONE room holds every selected account of the run: the first wave opens it, and every later wave (also
 one that just came out of a FloodWait) joins the SAME group — a new group is not made per wave. An
 account in FloodWait is set aside at once and nothing waits on it while others still have work. The
-run ends when nobody is left; close(room) deletes the transfer group — also when the run is cancelled."""
+run ends when nobody is left; the transfer group is deleted only after a run without any problem."""
 import asyncio
 import time
 from collections import deque
@@ -14,10 +14,10 @@ async def run(engine, accounts, size, open_room, serve, has_left, waiting_for, c
     """open_room(accounts) -> room with .peers {account_id: peer} (the persistent group; the new
     accounts of the wave join it); serve(account, room) gifts until the account is finished or flooded
     (room.peers may lack it); has_left(account) -> anything still to give; waiting_for(count, seconds)
-    reports the pause; close(room) runs once at the end."""
+    reports the pause; close(room, finished=...) runs once at the end."""
     queue = deque(a for a in accounts if not engine.flooded(a["id"]))
     waiting = {a["id"]: a for a in accounts if engine.flooded(a["id"])}
-    main, broken = None, 0
+    main, broken, finished = None, 0, False
     try:
         while queue or waiting:
             free = [a for a in waiting.values() if not engine.flooded(a["id"])]
@@ -45,18 +45,24 @@ async def run(engine, accounts, size, open_room, serve, has_left, waiting_for, c
                 raise
             except Exception as e:
                 broken += 1
-                if broken >= 3:
+                if broken >= 3 and main is None:
                     raise
-                engine.log(f"🎁 The group was not made ({type(e).__name__}: {e}); trying again")
-                waiting.update({a["id"]: a for a in batch})
-                await asyncio.sleep(FIRST_DELAY * broken)
-                continue
+                engine.log(f"🎁 The group could not be opened ({type(e).__name__}: {e})")
+                if broken < 3:
+                    waiting.update({a["id"]: a for a in batch})
+                    await asyncio.sleep(FIRST_DELAY * broken)
+                    continue
+                room = main     # go on in the group this run already has
             broken = 0
-            await asyncio.gather(*(serve(a, room) for a in batch))
+            results = await asyncio.gather(*(serve(a, room) for a in batch), return_exceptions=True)
+            for a, r in zip(batch, results):    # one broken account never ends the run for the others
+                if isinstance(r, Exception):
+                    engine.log(f"🎁 {a.get('name', a['id'])}: {type(r).__name__}: {r}; the next accounts go on")
             waiting.update({a["id"]: a for a in batch if engine.flooded(a["id"]) and has_left(a)})
+        finished = True
     finally:
         if main is not None:
             try:
-                await asyncio.shield(close(main, at_once=True))    # the group goes away even on cancel
+                await asyncio.shield(close(main, at_once=True, finished=finished))
             except asyncio.CancelledError:
                 pass

@@ -50,6 +50,7 @@ PAGE = r"""<!doctype html>
 <meta name="theme-color" content="#12132a">
 <title>کلکسیون · Catch Panel</title>
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;700;900&display=swap">
 <style>
 :root{--bg:#eef0fb;--solid:#fff;--surf:#ffffffd9;--surf2:#eceefa;--line:#e2e5f4;--txt:#1d1f3a;--mut:#6b6f92;--acc:#5b54e8;--acc2:#a45cf0;--ok:#0f8f68;--bad:#d03a5c;
  --leg:#a97800;--div:#7a4fe0;--mys:#0b8c85;--sup:#cc3d7e;--com:#737893;--sh:0 18px 40px -22px #3a3a8a55,0 2px 8px -4px #3a3a8a22;color-scheme:light}
@@ -145,6 +146,22 @@ footer svg{width:14px;height:14px;opacity:.7}
 @media(max-width:560px){.acards{grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}.cgrid{grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:9px}
  h1{font-size:17px}.brand svg{width:26px;height:26px}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}html{scroll-behavior:auto}}
+/* ---- same look as the panel: font, glow background, glass surfaces, pills ---- */
+:root{--b1:#c9c2ff;--b2:#bfe6ff}:root[data-theme=dark]{--b1:#3b2f8f;--b2:#153f6b}
+:root[data-mono]{--acc:#222;--acc2:#666;--b1:#fff;--b2:#e4e4e4;--bg:#f2f2f2;--surf2:#e9e9e9;--line:#ddd;--txt:#141414;--mut:#666}
+:root[data-mono][data-theme=dark]{--acc:#777;--acc2:#444;--b1:#161616;--b2:#0c0c0c;--bg:#050505;--solid:#141414;--surf:#141414cc;--surf2:#222;--line:#2b2b2b;--txt:#f2f2f2;--mut:#999}
+body{font:14px/1.8 Vazirmatn,Tahoma,system-ui,sans-serif;background:radial-gradient(55% 45% at 90% 0,var(--b1),transparent 70%),radial-gradient(50% 45% at 0 25%,var(--b2),transparent 70%),var(--bg);background-attachment:fixed}
+.top{top:12px;max-width:1136px;margin:12px auto 0;width:calc(100% - 28px);border:1px solid #ffffff33;border-radius:32px;padding:10px 18px;background:var(--surf);box-shadow:var(--sh)}
+h1{font-weight:900}
+.search,.csearch{border-radius:99px;background:var(--solid)}
+.btn{border:0;border-radius:99px;min-height:40px}
+.badge,.tier,.chip{border-color:transparent}.chip{background:var(--surf);box-shadow:var(--sh)}
+.note,.empty{border-radius:24px;background:var(--surf)}
+.acard,.char{background:var(--surf);border-color:#ffffff33;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+.acard{border-radius:24px;padding:16px 18px}.acard::after{display:none}
+.char{border-radius:26px}.pic{border-radius:18px}
+.skg{border-radius:24px!important}
+footer{justify-content:center}
 </style>
 </head>
 <body>

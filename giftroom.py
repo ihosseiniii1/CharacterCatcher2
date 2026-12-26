@@ -248,14 +248,7 @@ async def reopen(engine, job, saved, maker_aid, want, dest):
         return room
     except (errors.ChannelPrivateError, errors.ChannelInvalidError):
         engine.log("🎁 گروه انتقال قبلی دیگر وجود ندارد؛ گروه تازه ساخته می‌شود")
-    except errors.FloodWaitError as e:
-        hit = getattr(e, "who", None)
-        engine.on_flood(hit if hit is not None else maker_aid, e.seconds)
-        engine.log(f"🎁 گروه انتقال موقتاً در دسترس نیست (FloodWait {e.seconds}s)؛ بعداً دوباره استفاده می‌شود")
-        return None      # the room itself is fine: open_room deletes it before building a fresh one
-    except Exception as e:
-        engine.log(f"🎁 گروه انتقال قبلی قابل استفاده نیست ({type(e).__name__}: {e})؛ گروه تازه ساخته می‌شود")
-        return None      # it still exists: open_room deletes it before building a fresh one
+    # every other error goes up and is tried again: an existing group is never deleted because of it
     drop_room(engine)
     return None
 
@@ -275,7 +268,9 @@ async def build_room(engine, job, recipient, owner, want, dest, title):
         room.peers = await join_all(engine, job, maker, channel, chat, code, views, want)
         await anchor_of(engine, room, dest)
     except BaseException:
-        await room.delete(engine)
+        maker_aid = next((aid for aid, c in engine.clients.items() if c is maker), None)
+        if maker_aid is not None and room.chat is not None:
+            keep_room(engine, room.chat, maker_aid)     # kept and reused by the next try
         raise
     maker_aid = next((aid for aid, c in engine.clients.items() if c is maker), None)
     if maker_aid is not None:
@@ -388,9 +383,6 @@ async def open_room(engine, job, recipient, owner, ids, title="GIFT"):
     room = None
     if saved is not None:
         room = await reopen(engine, job, saved, maker_aid, want, dest)
-        if room is None and saved_room(engine)[0] is not None:
-            # a brand-new room would orphan the saved one: delete it first (it could not be reopened)
-            await delete_saved(engine)
     if room is None:
         try:
             room = await build_room(engine, job, recipient, owner, want, dest, title)

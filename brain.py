@@ -8,7 +8,7 @@ It watches what Telegram does to the accounts and steers every paced action of t
    the more every sleep is stretched again (factor), so the panel slows itself down exactly when
    Telegram starts pushing back, and speeds up again when the air is clear.
  - nap(): every artificial sleep of gifts / market goes through here (a random pause × factor).
- - parallel() / batch(): the number of simultaneous gift accounts and characters per /cgift grow
+ - parallel(): the number of simultaneous gift accounts grows
    with the pace profile, shrinking again under pressure.
  - pick_sources(): the black market chooses by itself which account delivers which character
    (ungifted copy, healthiest and most-loaded accounts first).
@@ -74,14 +74,6 @@ def parallel(engine, base, cap):
     if pressure() > 0.5:
         wanted = min(wanted, base)
     return max(1, min(cap, round(wanted)))
-
-
-def batch(engine, base, cap=5):
-    """Characters per /cgift: bigger commands at a faster pace (fewer commands, less flood)."""
-    if pressure() >= 1.0:
-        return base
-    bonus = (0, 1, 2)[pace(engine)]
-    return max(1, min(cap, base + bonus))
 
 
 def score(engine, acc):

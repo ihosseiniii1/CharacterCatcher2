@@ -230,7 +230,8 @@ def create_app(db, engine, loop):
                        archive=dict(engine.archive_stats),
                        imgkey=image_key(),
                        gift=dict(engine.gift_stats, room=bool(giftroom.saved_room(engine)[0])),
-                       botarchive=dict(engine.botarchive_stats, **pacer.of(engine).view()),
+                       botarchive=dict(engine.botarchive_stats, **pacer.of(engine).view(),
+                                       on=cfg.get("bot_archive_on") == "1"),
                        perf=engine.perf_view(),
                        gifting=bool(engine.gift_task and not engine.gift_task.done()),
                        probe=engine.probe_view(),
@@ -693,7 +694,7 @@ def create_app(db, engine, loop):
                     raise ValueError("No archive group is set")
                 engine.copy_fails.clear()
             engine.db.set("bot_archive_on", "1" if action == "start" else "0")
-            engine.db.set("bot_archive_move", "1" if action == "start" else "")
+            engine.db.set("bot_archive_move", "")
             engine.botarchive_stats["state"] = "Starting" if action == "start" else "Stopped"
             engine.copy_now.set()
         wait(switch())

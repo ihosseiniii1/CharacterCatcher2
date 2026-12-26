@@ -1,18 +1,16 @@
-"""A second archive, written by the panel's own bot with tables (bots need no Premium for that).
+"""Automatic archive sync, written by the panel's own bot with tables (bots need no Premium for that).
 
-With "move" on (bot_archive_move), once every character is verified in the new group, the panel's archive
-setting is replaced by the new group's link, the old group is deleted, and from then on the bot writes and
-edits the archive itself. Until that moment the old group stays the source, so nothing is lost. The bot posts it all into a new group "ARCHIVE", oldest first,
-then keeps following: new catches are posted, and a change in the source (gifted / SOLD) is edited
-into the bot's copy. What was copied is remembered, so a restart goes on where it stopped.
+While it is on (bot_archive_on, kept across restarts) the bot copies the archive into its group "ARCHIVE",
+oldest first, then keeps following: new catches are posted and changes (gifted / SOLD) are edited in.
+Every copied message is remembered at once, so a restart goes on where it stopped. Nothing is deleted.
+When the panel's archive setting already IS a bot-written group, the panel keeps writing it as the bot.
 
-Members of the new group: the owner, the panel bot and MEMBER. Nobody else is added."""
+Members of a new group: the owner, the panel bot and MEMBER. Nobody else is added."""
 import asyncio
 import collections
 import hashlib
 import io
 import json
-import os
 import time
 
 from telethon import errors, types, utils
@@ -20,14 +18,12 @@ from telethon.tl import functions
 
 import archive
 import card
-import host
 import pacer
 import parsing
 
 TITLE = "ARCHIVE"
 MEMBER = 338266658
 AHEAD = 12              # pictures carried to the bot ahead of their turn
-BACKUP = os.path.join(host.DATA_DIR, "old_archive_backup.jsonl")
 POLL = 5                # new catches are looked for this often
 FULL_EVERY = 900        # the whole source is compared this often (edits made meanwhile)
 TRIES = 5               # a message that fails this often is passed over until the next full comparison
@@ -348,6 +344,8 @@ async def copy_one(engine, owner, peer, src, message, done, ready=None, mine=Non
             elif pool.index is not False:
                 result = await pc.run(lambda: send(1), on_wait=waiting, paced=True)
         dst_id = result or 0
+        if not dst_id:
+            return False
         if dst_id:
             kind = "sent" if old is None else "edited"
             stats[kind] = stats.get(kind, 0) + 1
@@ -404,10 +402,12 @@ async def sync(engine, full):
         raise ValueError("No archive group is set")
     _, owner = engine.owner()
     source = await archive.resolve_target(owner, raw)
-    group, peer, fresh = await ensure_group(engine, owner)
     src = utils.get_peer_id(source)
-    if src == utils.get_peer_id(group):
-        raise ValueError("The panel's archive setting must stay on the old archive group")
+    mine = saved_group(engine)
+    if mine is not None and src == utils.get_peer_id(mine):
+        stats["state"] = "Active"       # the archive itself is the bot's group: catches go straight into it
+        return
+    group, peer, fresh = await ensure_group(engine, owner)
     done = {r["src_id"]: (r["dst_id"], r["sig"]) for r in engine.db.rows(
         "SELECT src_id,dst_id,sig FROM botcopy WHERE src=? AND dst=?", (src, peer.channel_id))}
     # A move to a new server (or a lost database) leaves the memory empty while the bot's group
@@ -444,7 +444,7 @@ async def sync(engine, full):
             if fails < TRIES:
                 return False
             stats["failed"] = stats.get("failed", 0) + 1
-            return True         # passed over for now: the pass goes on, the backup keeps the card
+            return True         # passed over for now: the pass goes on, the next full pass tries it again
 
     queue = collections.deque()     # (message, picture being carried ahead or None): oldest first
     retry = collections.deque()     # what failed once: one more try before the pass ends
@@ -475,6 +475,7 @@ async def sync(engine, full):
         in_step = await edit_many(engine, owner, peer, src, old, done, pool) and in_step
         if on(engine):
             stats["state"] = "Active" if in_step else "Retrying"
+            stats["synced"] = len(done)
     finally:
         left = [task for _, task in queue if task]
         for task in left:
@@ -482,89 +483,24 @@ async def sync(engine, full):
         await asyncio.gather(*left, return_exceptions=True)
 
 
-# ---------- the move: the new group becomes THE archive ----------
-async def contents(client, source):
-    """-> (Counter of characters, their records for the backup)."""
-    found, records = collections.Counter(), []
-    async for message in client.iter_messages(source, wait_time=0):
-        if record_of(message) is None:
-            continue
-        info = card.info_of(message)
-        found[(info["char_id"] or info["name"], info["catcher"], card.media_of(message) is not None)] += 1
-        records.append({"id": message.id, "text": card.text_of(message), "mentions": card.mentions_of(message)})
-    return found, records
-
-
-def point_to(engine, old, new, link):
-    """The archive setting and the "already sent" memory move to the new group. From now on the
-    new group IS the archive for good: every new catch goes there and nothing points at the old
-    group any more — even a later bot-archive run builds a fresh group of its own."""
-    engine.db.run("UPDATE OR IGNORE archive SET dst=? WHERE dst=?", (new, old))
-    for key, value in engine.db.settings().items():
-        if key.startswith("archive_cursor:") and key.endswith(f":{old}"):
-            engine.db.set(f"{key.rsplit(':', 1)[0]}:{new}", value)
-    engine.db.set("archive_group", link)
-    engine.db.set("bot_archive_on", "0")
-    engine.db.set("bot_archive_move", "")
-    engine.db.set("bot_archive", "")
-    engine.db.set("bot_archive_ready", "")
-
-
-async def move(engine):
-    """Verify the copy, replace the archive link, delete the old group. -> True when done."""
-    jobs = (engine.gift_task, getattr(engine, "market_task", None))
-    if any(t and not t.done() for t in jobs):
-        return False
-    stats = engine.botarchive_stats
-    async with engine.mirror_lock:
-        _, owner = engine.owner()
-        source = await archive.resolve_target(owner, engine.db.settings()["archive_group"].strip())
-        group = saved_group(engine)
-        old, new = utils.get_peer_id(source), utils.get_peer_id(group)
-        if old == new:
-            engine.db.set("bot_archive_move", "")
-            return True
-        task = engine.archive_task      # no new catch may land in the old group from here on
-        if task:
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
-        try:
-            stats["state"] = "Checking the copy"
-            await sync(engine, False)
-            have, records = await contents(owner, source)
-            copied, _ = await contents(owner, group)
-            missing = sum((have - copied).values())
-            if missing:
-                # A card that failed TRIES times cannot hold the switch hostage for ever: it is in
-                # the text backup. The move goes on when every missing card is one the copy gave up
-                # on AND they are a small part of the archive — an archive that could not be copied
-                # at all is never swapped for an empty group.
-                stuck = sum(1 for f in engine.copy_fails.values() if f >= TRIES)
-                total = sum(have.values())
-                if missing > stuck or missing * 2 > total:
-                    stats["state"] = f"Not moved: {missing} character(s) missing in the new group"
-                    engine.log(f"🗂 {missing} character(s) are not in the new archive yet; the old one is kept")
-                    return False
-                engine.log(f"🗂 {missing} character(s) could not be posted after {TRIES} tries each; "
-                           "they are kept in the text backup and the move goes on")
-            os.makedirs(os.path.dirname(BACKUP), exist_ok=True)
-            with open(BACKUP, "a", encoding="utf-8") as f:
-                f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in records)
-            link = (await owner(functions.messages.ExportChatInviteRequest(group))).link
-            point_to(engine, old, new, link)
-            stats["state"] = "Moved"
-            engine.log(f"🗂 {sum(have.values())} characters verified; the archive is now {link}")
-            try:
-                await owner(functions.channels.DeleteChannelRequest(utils.get_input_channel(source)))
-                engine.log("🗂 The old archive group is deleted")
-            except Exception as e:
-                engine.log(f"🗂 The old archive group could not be deleted ({type(e).__name__}); "
-                           "delete it by hand (only its creator can)")
-            return True
-        finally:
-            if task:
-                await engine.restart_archive()
-            engine.mirror_now.set()
+# ---------- an archive the bot already writes ----------
+async def adopt(engine):
+    """Earlier versions forgot the bot's group after moving the archive to it, so new catches and SOLD
+    marks could no longer be saved there. When the archive setting is a group holding the bot's cards,
+    it is remembered again. Checked once per archive setting."""
+    raw = engine.db.settings()["archive_group"].strip()
+    if not raw or saved_group(engine) or getattr(engine, "adopt_checked", None) == raw:
+        return
+    _, owner = engine.owner()
+    source = await archive.resolve_target(owner, raw)
+    me = (await engine.bot.get_me()).id
+    async for m in owner.iter_messages(source, limit=30):
+        if m.sender_id == me and record_of(m) is not None:
+            engine.db.set("bot_archive", f"{source.channel_id}:{source.access_hash}")
+            engine.db.set("bot_archive_ready", "1")
+            engine.log("🗂 The archive group is written by the panel bot; it is used as such again")
+            break
+    engine.adopt_checked = raw
 
 
 async def loop(engine):
@@ -576,7 +512,15 @@ async def loop(engine):
         except asyncio.TimeoutError:
             pass
         engine.copy_now.clear()
-        if not on(engine) or engine.bot is None or not engine.owner_online():
+        if engine.bot is None or not engine.owner_online():
+            continue
+        try:
+            await adopt(engine)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            engine.log(f"🗂 The archive group could not be checked ({type(e).__name__}: {e})")
+        if not on(engine):
             continue
         full = time.monotonic() - last_full > FULL_EVERY or not last_full
         try:
@@ -586,9 +530,6 @@ async def loop(engine):
                 continue
             if full:
                 last_full = time.monotonic()
-            if engine.db.settings().get("bot_archive_move") == "1" and not await move(engine):
-                last_full = 0.0             # compare everything again, later
-                await asyncio.sleep(60)
         except asyncio.CancelledError:
             raise
         except errors.FloodWaitError as e:

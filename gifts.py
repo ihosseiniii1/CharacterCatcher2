@@ -2,12 +2,12 @@
 
 A temporary group is made (giftroom.py), the accounts that hold a wanted character join it, and there,
 several accounts at a time (each with one open deal), an account
-replies to the recipient's message with `/cgift <ID> <ID> <ID>`. Confirm is pressed again and again until
-the "gift info" receipt is seen; only then does that account send its next command. Every gift goes to the GOD account.
+replies to the recipient's message with `/cgift <ID> <ID> <ID>`. Confirm is pressed for 3 seconds;
+if it does not go through, the deal is cancelled and the command is sent again. Every gift goes to the GOD account.
 
 Who holds what comes from the `history` table, which mirror.py keeps in step with the archive group.
 
-.env (optional): GIFT_BATCH (characters per /cgift, 1-5, default 3), GIFT_PARALLEL (3-20, default 5)."""
+.env (optional): GIFT_BATCH (characters per /cgift, 1-3, default 3), GIFT_PARALLEL (3-20, default 5)."""
 import asyncio
 import os
 import re
@@ -37,22 +37,21 @@ def _env(name, default, low, high):
         return default
 
 
-BATCH = _env("GIFT_BATCH", 3, 1, 5)             # characters in one /cgift command
+BATCH = _env("GIFT_BATCH", 3, 1, 3)             # characters in one /cgift command
 PARALLEL = _env("GIFT_PARALLEL", 3, 1, 20)      # accounts per wave; the next wave waits for the whole wave
 REPLY_WAIT = 20         # upper limit (seconds) for the deal overview after /cgift; it is used the moment it arrives
 REFUSE_GRACE = 2        # a reply that is not an overview may still be edited into one this soon
 CLICK_WAIT = 6          # upper limit for a Cancel press to be acknowledged
-CLICK_EVERY = 1.5         # Confirm is pressed again after this long without a receipt ...
-CLICK_EVERY_MAX = 4     # ... slowing down to this, so Telegram does not flood-limit the account
-CLICK_STUCK = 3             # an unanswered press is replaced after this long
-CONFIRM_MAX = 300       # give up (result unknown) when Confirm brought no receipt for this long
-GONE_CHECKS = 5         # checks without a Confirm button and without a receipt before the result is unknown
+CONFIRM_WINDOW = 3      # Confirm is pressed over and over for this long, then the deal is cancelled and sent again
+CONFIRM_EVERY = 0.6     # pause between two presses inside that window
+LATE_WAIT = 3           # last wait for a slow receipt before the deal is cancelled
+ACCEPTED_WAIT = 30      # the Confirm button is gone (press accepted): wait this long for the receipt
+RESENDS = 3             # how many times an unconfirmed command is sent again
 RECEIPT_GRACE = 1.0     # more than one receipt may follow the first one: this long is waited for them
 PAUSE = (0.6, 1.2)      # random pause between two commands of one account (the previous one is already confirmed)
 MAX_STREAK = 2          # this many failures in a row move on to the next account
 SYNC_TTL = 900          # the archive is not read again for a run that starts this soon after the last sync
-# (the transfer group is deleted automatically when the run ends: waves.run calls close in its finally,
-#  and that delete also runs when the run is cancelled — no GIFT chat stays behind)
+# (the transfer group is deleted only when a run ends without any problem; otherwise it is kept)
 GOD = 338266658         # the only receiver of group gifts; its own characters are not counted
 _NOT_AT_GOD = f"account_id NOT IN (SELECT id FROM accounts WHERE tg_id={GOD})"
 
@@ -85,6 +84,10 @@ class GiftJoinNeeded(GiftRefused):
 
 class GiftUnsure(Exception):
     """Confirm was pressed but no receipt was seen, not even after looking at the deal again."""
+
+
+class GiftStuck(GiftUnsure):
+    """Confirm did not go through: the deal was cancelled, so the same command can safely be sent again."""
 
 
 def level_of(rarity):
@@ -335,71 +338,63 @@ def is_busy(text):
 
 
 async def confirm_until_done(engine, client, peer, queue, overview, test, ids, after_id, who):
-    """Press Confirm again and again until the receipt is seen. It only gives up (GiftUnsure) when the
-    deal no longer has a Confirm button (or was deleted) and still no receipt can be found."""
-    current, presses, gone, click, said = overview, 0, 0, None, set()
-    pressed, errs = 0.0, 0
-    began = time.monotonic()
+    """Press Confirm over and over for CONFIRM_WINDOW seconds. Returns when the receipt is seen.
+    Button still there afterwards: the deal is cancelled -> GiftStuck (safe to send again).
+    Button gone but no receipt: GiftUnsure (it may have been given; never sent again blindly)."""
+    clicks, current = [], overview
+
+    async def received(wait):
+        nonlocal current
+        try:
+            await wait_receipts(queue, test, wait, ids)
+            return True
+        except asyncio.TimeoutError:
+            pass
+        except Exception:
+            await asyncio.sleep(wait)       # the reader failed; the chat is read directly below
+        try:
+            recent = await client.get_messages(peer, limit=50, min_id=after_id)
+            current = await client.get_messages(peer, ids=overview.id)
+        except errors.FloodWaitError as e:
+            await asyncio.sleep(e.seconds + 1)
+            return False
+        except (ConnectionError, OSError, errors.RPCError):
+            return False
+        return any(test(m) for m in recent) or (current is not None and is_receipt(current.raw_text))
+
     try:
-        while True:
-            if time.monotonic() - began >= CONFIRM_MAX:
-                raise GiftUnsure("no receipt after pressing Confirm for a long time")
-            if click is not None and click.done() and not click.cancelled():
-                error = click.exception()
-                if isinstance(error, errors.FloodWaitError):
-                    engine.log(f"🎁 {who}: FloodWait {error.seconds}s on Confirm; waiting, then pressing again")
-                    await asyncio.sleep(error.seconds + 1)
-                    began += error.seconds + 1     # waiting out a FloodWait is not the bot being silent
-                answer = None if error else getattr(click.result(), "message", None)
-                if answer and answer not in said:
-                    said.add(answer)
-                    engine.log(f"🎁 {who}: the bot answered Confirm with: {short(answer)}")
-                click = None
-            if has_button(current, "confirm"):
-                gone = 0
-                # a press the bot never answers must not hold back the next one
-                if click is None or click.done() or time.monotonic() - pressed >= CLICK_STUCK:
-                    if click is not None and not click.done():
-                        click.cancel()
-                    click, pressed = press_now(current, "confirm"), time.monotonic()
-                    presses += 1
-                    if presses % 10 == 0:
-                        engine.log(f"🎁 {who}: Confirm pressed {presses} times, still waiting for the receipt")
-            try:
-                await wait_receipts(queue, test, min(CLICK_EVERY + presses * 0.5, CLICK_EVERY_MAX), ids)
+        end = time.monotonic() + CONFIRM_WINDOW
+        while time.monotonic() < end and has_button(current, "confirm"):
+            clicks.append(press_now(current, "confirm"))
+            if await received(CONFIRM_EVERY):
                 return
-            except asyncio.TimeoutError:
-                pass
-            except Exception:
-                await asyncio.sleep(2)      # the reader failed; the chat is read directly below
+            for click in clicks:
+                if click.done() and not click.cancelled() and isinstance(click.exception(), errors.FloodWaitError):
+                    seconds = click.exception().seconds
+                    engine.log(f"🎁 {who}: FloodWait {seconds}s on Confirm; waiting, then pressing again")
+                    await asyncio.sleep(seconds + 1)
+                    end = time.monotonic() + CONFIRM_WINDOW
+                    clicks.clear()
+                    break
+        if await received(LATE_WAIT):
+            return
+        if has_button(current, "confirm"):
+            for click in clicks:
+                click.cancel()
             try:
-                recent = await client.get_messages(peer, limit=50, min_id=after_id)
-                if any(test(m) for m in recent):
-                    return
-                current = await client.get_messages(peer, ids=overview.id)
-            except errors.FloodWaitError as e:
-                await asyncio.sleep(e.seconds + 1)
-                began += e.seconds + 1
-                continue
-            except (ConnectionError, OSError, errors.ServerError):
-                await asyncio.sleep(3)
-                continue
-            except errors.RPCError:
-                errs += 1
-                if errs >= 30:
-                    raise
-                await asyncio.sleep(3)
-                continue
-            errs = 0
-            if current is not None and is_receipt(current.raw_text):
+                await press(current, "cancel")
+            except Exception as e:
+                engine.log(f"🎁 {who}: Cancel failed ({type(e).__name__})")
+            if await received(2):       # a Confirm may have landed at the last moment
                 return
-            if not has_button(current, "confirm"):
-                gone += 1
-                if gone >= GONE_CHECKS:
-                    raise GiftUnsure("the deal lost its buttons without a receipt")
+            raise GiftStuck("Confirm did not go through")
+        if await received(ACCEPTED_WAIT):
+            return
+        raise GiftUnsure("the deal lost its buttons without a receipt")
     finally:
-        if click is not None and not click.done():
-            click.cancel()
+        for click in clicks:
+            if not click.done():
+                click.cancel()
 
 
 async def cancel_stale(engine, aid, peers):
@@ -424,10 +419,21 @@ async def cancel_stale(engine, aid, peers):
 
 async def gift_one(engine, aid, peer, reply_to, batch, levels):
     """give_once, repeated for as long as the bot says the account is still busy with an earlier deal."""
-    tries, name = 0, (engine.db.account(aid) or {}).get("name") or str(aid)
+    tries, stuck, name = 0, 0, (engine.db.account(aid) or {}).get("name") or str(aid)
     while True:
         try:
             return await give_once(engine, aid, peer, reply_to, batch, levels)
+        except GiftStuck:
+            stuck += 1
+            if stuck > RESENDS:
+                raise
+            engine.log(f"🎁 {name}: not confirmed; sending /cgift again ({stuck}/{RESENDS})")
+            await asyncio.sleep(2)
+        except GiftMissing as e:
+            # 'not found' after a resend: the earlier, unconfirmed deal did go through
+            if stuck and (len(batch) == 1 or len(e.ids(batch)) == len(batch)):
+                return
+            raise
         except GiftRefused as e:
             if not is_busy(str(e)):
                 raise
@@ -541,13 +547,17 @@ async def send_batch(engine, acc, batch, peer, reply_to, levels, ctx, todo):
             if any(w in parsing.normalize(str(e)) for w in ("spam", "ignor", "too fast")):
                 fail(stats, len(batch), "ربات بازی رد کرد")
                 return "stop"
+        except GiftStuck:
+            engine.log(f"🎁 {name}: {label} ← still not confirmed after {RESENDS} resends; going on")
+            fail(stats, len(batch), "تأیید انجام نشد")
+            return "fail"
         except GiftUnsure:
             # The bot may or may not have given them away: going on could send the same command twice.
-            engine.log(f"🎁 {name}: {label} ← the deal closed without a receipt; this account stops here. "
+            engine.log(f"🎁 {name}: {label} ← the deal closed without a receipt; not sent again, going on. "
                        f"Run gifting again later: characters that were given are skipped automatically")
             fail(stats, len(batch), "معامله بدون رسید")
             stats["unsure"] = stats.get("unsure", 0) + len(batch)
-            return "stop"
+            return "fail"
         except asyncio.TimeoutError:
             engine.log(f"🎁 {name}: {label} ← no reply from the bot")
             if attempt == 1:
@@ -664,7 +674,7 @@ async def run(engine, levels):
             engine.log("🎁 Nothing to gift for these levels")
             return
         ctx = await edit_ctx(engine, recipient, name)
-        ctx["batch"] = brain.batch(engine, BATCH)       # the brain widens the batch when Telegram is calm
+        ctx["batch"] = BATCH                            # never more than 3, whatever the pace
         stats["batch"] = ctx["batch"]
         workers = start_editors(engine, ctx)
         counts = {a["id"]: len(i) for a, i in plan}
@@ -711,10 +721,15 @@ async def run(engine, levels):
             if seconds:
                 stats.update(state=f"Waiting for FloodWait ({seconds}s)", current="", account="")
 
-        async def close(room, at_once=False):
+        async def close(room, at_once=False, finished=False):
             # the run is over — also when cancelled (waves.run calls close in its finally): the
             # transfer group is deleted, so no GIFT chat stays in the accounts' chat lists.
-            await giftroom.close_room(engine, room)
+            clean = (finished and not stats.get("failed") and not stats.get("unsure")
+                     and not any(has_left(a) for a, _ in plan))
+            if clean or room.main_mode:
+                await giftroom.close_room(engine, room)
+            else:
+                engine.log("🎁 The run had problems or was stopped: the gift group is KEPT for the next run")
 
         engine.log(f"🎁 Gift run started for {', '.join(sorted(levels))}: {stats['total']} characters from "
                    f"{len(counts)} accounts, {PARALLEL} accounts at a time")

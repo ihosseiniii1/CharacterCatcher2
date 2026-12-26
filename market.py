@@ -551,10 +551,14 @@ async def run(engine, srcs, dst):
             if seconds:
                 job["state"] = f"منتظر پایان FloodWait: {count} اکانت ({seconds} ثانیه)"
 
-        async def close(room, at_once=False):
+        async def close(room, at_once=False, finished=False):
             # the transfer is over — also when it is cancelled (waves.run calls close in its finally):
             # the group is deleted at once, so no BM chat stays in the accounts' chat lists.
-            await giftroom.close_room(engine, room)
+            clean = finished and not job.get("fail") and not job.get("unsure") and not any(left.values())
+            if clean or room.main_mode:
+                await giftroom.close_room(engine, room)
+            else:
+                engine.log("🕶 انتقال مشکل داشت یا متوقف شد؛ گروه انتقال حذف نشد و دفعهٔ بعد استفاده می‌شود")
 
         await waves.run(engine, [a for a, _ in plan], gifts.PARALLEL, open_room, serve,
                         lambda a: bool(left[a["id"]]), waiting_for, close)
