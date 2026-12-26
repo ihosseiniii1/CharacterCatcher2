@@ -126,7 +126,7 @@ class Supreme:
                 return
             tries += 1
 
-    async def attempt(self, acc, chat, spawn_id, began):
+    async def attempt(self, acc, chat, spawn_id, began, stale=None):
         """-> 'ok' | 'stop' | 'retry' | 'limited' (same meaning as Engine.try_account)."""
         e, k = self.e, self.k
         aid, name = acc["id"], acc["name"]
@@ -137,6 +137,8 @@ class Supreme:
                 command = await e.ask_helper(aid, spawn_id, chat)
                 if not command:
                     raise RuntimeError("No usable answer from the helper bot")
+                if stale and stale():       # a newer character replaced it while the name was asked
+                    return "stop"
                 track["asked"] = time.monotonic()
                 details = await self.submit(aid, chat, spawn_id, command, track)
             except k.GameIgnored:
@@ -210,13 +212,14 @@ class Supreme:
                 return None
             return test
 
-        kind, m = await follow.wait_reply(client, chat, sent.id, accept("any"), timeout, live=e.pushes(aid))
+        kind, m = await follow.wait_reply(client, chat, sent.id, accept("any"), timeout, live=e.pushes(aid),
+                                        page=follow.PAGE)
         if kind == "limit":
             raise k.GameLimited()
         if kind == "reject":
             try:        # a refusal can still be edited into the success
                 kind, m = await follow.wait_reply(client, chat, sent.id, accept("success"), RESULT_GRACE,
-                                                  live=e.pushes(aid))
+                                                  live=e.pushes(aid), page=follow.PAGE)
             except asyncio.TimeoutError:
                 raise k.GameRejected(" ".join((m.raw_text or "").split())[:80] or "?")
         details = parsing.parse_details(m.raw_text or "")

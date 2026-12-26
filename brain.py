@@ -99,7 +99,7 @@ def score(engine, acc):
     return s
 
 
-def pick_sources(engine, char_ids):
+def pick_sources(engine, char_ids, dest_tg=None):
     """Auto plan for the black market: for every character the best account that still holds an
     ungifted copy of it. -> ([(acc_row, [char_id, ...])], [ids nobody holds])."""
     ids = list(dict.fromkeys(str(c).strip() for c in char_ids if str(c).strip()))
@@ -109,19 +109,18 @@ def pick_sources(engine, char_ids):
             "SELECT DISTINCT account_id FROM history WHERE char_id=? AND COALESCE(gifted,0)=0", (cid,))
         for r in rows:
             holds.setdefault(r["account_id"], set()).add(cid)
-    missing = [c for c in ids if not any(c in h for h in holds.values())]
-    if not holds:
-        return [], missing
     accs = {a["id"]: a for a in engine.db.rows("SELECT * FROM accounts WHERE enabled=1")}
-    ranked = sorted(holds, key=lambda aid: -score(engine, accs.get(aid) or {"id": aid}))
-    plan = []
-    for aid in ranked:
-        acc = accs.get(aid)
-        if not acc:
-            missing.extend(sorted(holds[aid]))
-            continue
-        plan.append((acc, sorted(holds[aid])))
-    return plan, missing
+    ranked = sorted((a for a in holds if a in accs), key=lambda aid: -score(engine, accs[aid]))
+    at_dest = set().union(*(holds[a] for a in ranked if accs[a]["tg_id"] == dest_tg))
+    ranked = [a for a in ranked if accs[a]["tg_id"] != dest_tg]
+    plan, taken = {}, set()
+    for cid in ids:                               # one copy of each, from the best account holding it
+        aid = next((a for a in ranked if cid in holds[a]), None)
+        if aid is not None:
+            plan.setdefault(aid, []).append(cid)
+            taken.add(cid)
+    missing = [c for c in ids if c not in taken and c not in at_dest]
+    return [(accs[a], plan[a]) for a in ranked if a in plan], missing
 
 
 def view(engine):

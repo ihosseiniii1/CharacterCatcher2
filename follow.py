@@ -67,7 +67,7 @@ async def _follow(client, peer, after_id, deliver, pinned, page):
                 deliver(m)
 
 
-async def wait_reply(client, peer, after_id, accept, timeout, live=False):
+async def wait_reply(client, peer, after_id, accept, timeout, live=False, page=REPLY_PAGE):
     """-> the first non-None value of accept(message). Raises asyncio.TimeoutError.
     live: this client receives updates, so an answer is also taken the moment it is pushed."""
     future = asyncio.get_running_loop().create_future()
@@ -85,7 +85,7 @@ async def wait_reply(client, peer, after_id, accept, timeout, live=False):
     if live:
         for kind in (events.NewMessage, events.MessageEdited):
             client.add_event_handler(pushed, kind(chats=peer, incoming=True))
-    task = asyncio.ensure_future(follow(client, peer, after_id, deliver, page=REPLY_PAGE))
+    task = asyncio.ensure_future(follow(client, peer, after_id, deliver, page=page))
 
     def failed(t):
         if not t.cancelled() and t.exception() and not future.done():

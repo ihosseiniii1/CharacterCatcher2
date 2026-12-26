@@ -31,6 +31,13 @@ async def protected_ids(engine, aid):
         if not ref:
             raise ValueError(f"Invalid entry in the keep list: {line}")
         refs.append(ref)
+    # The panel's own groups: the archive and the extra groups the accounts work in.
+    for key in ("archive_group", "multi_groups", "supreme_groups"):
+        for line in cfg.get(key, "").split():
+            ref = joins.parse_ref(line)
+            if not ref:
+                raise ValueError(f"Invalid group in the settings ({key}): {line}")
+            refs.append(ref)
     # Chats the helper bot has demanded before, even if they were joined by hand.
     for bot in bots:
         async for msg in client.iter_messages(bot, limit=100):

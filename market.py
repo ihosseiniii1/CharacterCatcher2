@@ -113,7 +113,7 @@ def resolve_plan(engine, data):
                 raw.setdefault(aid, []).extend(ids)
     elif data.get("char_ids"):
         ids = [str(i).strip() for i in (data.get("char_ids") or []) if str(i).strip().isdigit()]
-        return brain.pick_sources(engine, ids)
+        return brain.pick_sources(engine, ids, target_tg(engine.db.rows))
     else:                                   # the original single-source payload
         ids = [str(i).strip() for i in (data.get("ids") or []) if str(i).strip().isdigit()]
         try:
@@ -137,6 +137,9 @@ async def start(engine, data):
         raise ValueError("یک انتقال در حال انجام است")
     if engine.gift_task and not engine.gift_task.done():
         raise ValueError("گیفت گروهی در حال اجراست؛ اول آن را متوقف کنید")
+    import giftroom      # here, not at the top: giftroom imports this module
+    if giftroom.purge_busy(engine):
+        raise ValueError("پاک‌سازی گروه‌های قدیمی در حال اجراست؛ بعد از تمام شدنش امتحان کنید")
     data = data or {}
     if data.get("anime") or data.get("character"):
         plan, missing = group_plan(engine, data), []
@@ -159,6 +162,8 @@ async def start(engine, data):
                 raise ValueError("اکانت فرستنده را درست انتخاب کنید (غیر از مقصد)")
             missing.extend(ids)             # the destination cannot hand over to itself: drop that part
             continue
+        if engine.cleaning(acc["id"]):
+            raise ValueError(f"اکانت {acc['name']} در حال پاک‌سازی است")
         srcs.append((acc, ids))
     if not srcs:
         raise ValueError("هیچ اکانت فرستنده‌ای باقی نماند")
@@ -168,6 +173,7 @@ async def start(engine, data):
     engine.market = dict(state="اتصال اکانت‌ها", done=0, total=total, error="", source=label)
     engine.log(f"🕶 انتقال شروع شد: {total} کاراکتر از {len(srcs)} اکانت به {dest['name']}")
     engine.market_task = asyncio.create_task(run(engine, srcs, dest))
+    engine.market_task.add_done_callback(lambda _: engine.mirror_now.set())     # check the statuses at once
 
 
 async def cancel(engine):
@@ -373,20 +379,20 @@ async def make_group(engine, job, clients, order, title="BM"):
         except Exception as e:
             engine.log(f"🕶 گروه آزمایشی یک اکانت حذف نشد ({type(e).__name__})")
 
-    made, won_at = None, -1
-    for i, (aid, client, chat, channel) in enumerate(winners):
-        acc = engine.db.account(aid) or {}
-        name = acc.get("name") or f"اکانت {aid}"
-        made = await build(engine, job, client, [c for c in party if c is not client],
-                           f"اکانت {name}", ids=who, title=title, pre=(chat, channel), tries=1)
-        if made is not None:
-            won_at = i
-            break                               # the loser groups go away right after this
+    made, tried = None, 0
+    try:
+        for aid, client, chat, channel in winners:
+            acc = engine.db.account(aid) or {}
+            name = acc.get("name") or f"اکانت {aid}"
+            tried += 1                          # from here build() owns this group (deletes it on failure)
+            made = await build(engine, job, client, [c for c in party if c is not client],
+                               f"اکانت {name}", ids=who, title=title, pre=(chat, channel), tries=1)
+            if made is not None:
+                break
+    finally:                                    # also on cancel: only the winner's group survives
+        await asyncio.gather(*(drop(w) for w in winners[tried:]), return_exceptions=True)
     if made is None:
-        await asyncio.gather(*(drop(w) for w in winners), return_exceptions=True)
         raise AllLimited("هیچ اکانتی نتوانست گروه موقت را بسازد (همه محدود یا پُر بودند)")
-    await asyncio.gather(*(drop(w) for i, w in enumerate(winners) if i != won_at),
-                         return_exceptions=True)        # only the winner's group survives
     return made
 
 
@@ -423,7 +429,14 @@ async def hand_over(engine, job, acc, peer, anchor_id, item):
         except gifts.GiftJoinNeeded as e:
             # The game gates gift/trade behind its sponsor channel: join the linked channel,
             # then the loop's second attempt sends the same /cgift again.
-            joined = await engine.join_gift_gate(acc["id"], e.msg)
+            try:        # an error here must not end the whole transfer
+                joined = await engine.join_gift_gate(acc["id"], e.msg)
+            except errors.FloodWaitError as ex:
+                engine.on_flood(acc["id"], ex.seconds)
+                return "stop"
+            except Exception as ex:
+                engine.log(f"🕶 {acc['name']}: کانال اسپانسری ({type(ex).__name__}: {ex})")
+                return "fail"
             if joined and attempt == 1:
                 engine.log(f"🕶 {acc['name']}: عضویت در کانال اسپانسری انجام شد؛ دوباره تلاش می‌شود")
                 await asyncio.sleep(2)

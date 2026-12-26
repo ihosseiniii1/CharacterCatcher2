@@ -45,6 +45,7 @@ CLICK_WAIT = 6          # upper limit for a Cancel press to be acknowledged
 CLICK_EVERY = 1.5         # Confirm is pressed again after this long without a receipt ...
 CLICK_EVERY_MAX = 4     # ... slowing down to this, so Telegram does not flood-limit the account
 CLICK_STUCK = 3             # an unanswered press is replaced after this long
+CONFIRM_MAX = 300       # give up (result unknown) when Confirm brought no receipt for this long
 GONE_CHECKS = 5         # checks without a Confirm button and without a receipt before the result is unknown
 RECEIPT_GRACE = 1.0     # more than one receipt may follow the first one: this long is waited for them
 PAUSE = (0.6, 1.2)      # random pause between two commands of one account (the previous one is already confirmed)
@@ -338,13 +339,17 @@ async def confirm_until_done(engine, client, peer, queue, overview, test, ids, a
     deal no longer has a Confirm button (or was deleted) and still no receipt can be found."""
     current, presses, gone, click, said = overview, 0, 0, None, set()
     pressed, errs = 0.0, 0
+    began = time.monotonic()
     try:
         while True:
+            if time.monotonic() - began >= CONFIRM_MAX:
+                raise GiftUnsure("no receipt after pressing Confirm for a long time")
             if click is not None and click.done() and not click.cancelled():
                 error = click.exception()
                 if isinstance(error, errors.FloodWaitError):
                     engine.log(f"🎁 {who}: FloodWait {error.seconds}s on Confirm; waiting, then pressing again")
                     await asyncio.sleep(error.seconds + 1)
+                    began += error.seconds + 1     # waiting out a FloodWait is not the bot being silent
                 answer = None if error else getattr(click.result(), "message", None)
                 if answer and answer not in said:
                     said.add(answer)
@@ -374,6 +379,7 @@ async def confirm_until_done(engine, client, peer, queue, overview, test, ids, a
                 current = await client.get_messages(peer, ids=overview.id)
             except errors.FloodWaitError as e:
                 await asyncio.sleep(e.seconds + 1)
+                began += e.seconds + 1
                 continue
             except (ConnectionError, OSError, errors.ServerError):
                 await asyncio.sleep(3)
@@ -514,7 +520,14 @@ async def send_batch(engine, acc, batch, peer, reply_to, levels, ctx, todo):
         except GiftJoinNeeded as e:
             # The game gates gift/trade behind its sponsor channel: join the linked channel,
             # then send the very same /cgift once more.
-            joined = await engine.join_gift_gate(aid, e.msg)
+            try:
+                joined = await engine.join_gift_gate(aid, e.msg)
+            except errors.FloodWaitError as ex:
+                engine.on_flood(aid, ex.seconds)
+                return "stop"
+            except Exception as ex:
+                engine.log(f"🎁 {name}: sponsor channel join failed ({type(ex).__name__}: {ex})")
+                joined = False
             if joined and attempt == 1:
                 await asyncio.sleep(2)
                 continue

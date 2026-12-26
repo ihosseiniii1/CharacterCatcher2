@@ -31,6 +31,7 @@ CANT_HOURS = 6          # an account Telegram refuses to let create groups is sk
 JOIN_PARALLEL = 50      # accounts that join the next group at the same moment
 PROMOTE_PARALLEL = 8    # promotions at the same moment (FloodWaits are waited out in promote())
 IDLE_WAIT = 2           # the switch waits at most this long for a running catch to finish
+ARCHIVE_WAIT = 20       # the switch also waits this long for the archive to finish writing
 GRACE = 2               # the old group is deleted this long after the switch (requests already in flight)
 LATE_TRIES = 3          # an account that could not join in time is retried this often
 LATE_STEP = 2           # seconds before the first late retry (then 2x, 3x)
@@ -210,7 +211,7 @@ class Rotation:
         if self.nxt is None and self.pool and not self.busy and now >= self.retry_at:
             await self.prepare()
         now = time.monotonic()
-        if self.nxt and (self.force or now >= self.due):
+        if self.nxt and (self.force or now >= self.due) and not self.e.transferring():
             await self.cutover()
             self.due, self.force = time.monotonic() + self.interval(), False
         elif self.nxt:
@@ -628,7 +629,12 @@ class Rotation:
     # ---------- the switch ----------
     def quiet(self):
         e = self.e
-        return e.idle.is_set() and e.busy == 0 and e.queue.empty() and e.archive_queue.qsize() == 0
+        return e.idle.is_set() and e.busy == 0 and e.queue.empty()
+
+    def archiving(self):
+        e = self.e
+        task = e.archive_task
+        return bool(task and not task.done() and (e.archive_busy or e.archive_queue.qsize()))
 
     async def cutover(self):
         e, nxt = self.e, self.nxt
@@ -640,6 +646,9 @@ class Rotation:
                 await asyncio.sleep(0.1)        # the accounts keep sending in the old group meanwhile
             if not self.quiet():
                 e.log("🔀 A catch was still running; switching anyway")
+            deadline = time.monotonic() + ARCHIVE_WAIT
+            while self.archiving() and time.monotonic() < deadline:
+                await asyncio.sleep(0.1)
             # ---- from here to the end of swap() there is no await: nothing can happen in between ----
             old_gid = int(e.db.settings()["group_id"])
             old_creator = self.stored_creator(old_gid) or owner["id"]

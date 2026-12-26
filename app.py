@@ -525,7 +525,8 @@ async def amain() -> int:
         try:
             await RT.engine.start()
         except Exception as e:
-            RT.engine.log(f"Auto-start failed: {e}")
+            RT.engine.log(f"Auto-start failed: {e}; it is tried again")
+            RT.engine.autorun_pending = True
 
     await stop.wait()
     await RT.engine.stop()

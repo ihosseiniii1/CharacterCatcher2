@@ -19,6 +19,7 @@ import cleanup
 import follow
 import botarchive
 import gifts
+import giftroom
 import joins
 import mirror
 import parsing
@@ -147,6 +148,10 @@ class Engine:
         self.lat = {}                            # account id -> smoothed seconds the game took to answer it
         self.speed = collections.deque(maxlen=50)   # total seconds (spawn seen -> caught) of the latest catches
         self.cache_stat = collections.Counter()     # picture memory: "hit" / "miss" per spawn
+        self.unanswered = collections.Counter()     # picture id -> remembered name that got no answer
+        self.archive_busy = False                   # an archive message is being written right now
+        self.autorun_pending = False                # Start at boot failed: the watchdog tries again
+        self.autorun_retry = 0.0
         self.known = {r["media"]: (r["name"], r["char_id"] or "") for r in
                       self.db.rows("SELECT media,name,char_id FROM known")}    # picture id -> (name, game ID), in RAM
         self.limited = {}            # account id -> monotonic time of the next hourly try after the daily limit
@@ -321,6 +326,16 @@ class Engine:
                 if self.running and aid in self.clients and aid not in self.active:
                     self.log(f"{self.db.account(aid)['name']}: trying to send again after the temporary stop")
                     self.spawn_bg(self.attach(aid))
+        if self.autorun_pending:
+            if self.running or self.db.settings().get("autorun") != "1":
+                self.autorun_pending = False
+            elif now >= self.autorun_retry and self.owner_online():
+                self.autorun_retry = now + RETRY_OFFLINE
+                try:
+                    await self.start()
+                    self.autorun_pending = False
+                except Exception as e:
+                    self.log(f"Auto-start failed again: {e}")
         state = self.archive_stats.get("state", "")
         if self.running and state.startswith("Stopped: FloodWait") and self.db.settings()["archive_group"].strip():
             if self.archive_seen is None:
@@ -371,8 +386,7 @@ class Engine:
         if light or is_owner or not LIGHT_ACCOUNTS:      # light: already opened without updates
             self.clients[aid] = client
             self.status[aid] = "online"
-            if light:
-                self.supreme.set_client(aid, client)
+            self.supreme.set_client(aid, client)
         else:               # the login client receives updates: reopen the saved session without them
             await client.disconnect()
             await self.connect(aid)
@@ -564,8 +578,13 @@ class Engine:
         ids = await self.cleanup_ids(ids)
         if not dry_run and any(a not in self.plans for a in ids):
             raise ValueError("Scan the selected accounts first")
+        if not dry_run and self.transferring():
+            raise ValueError("A gift or black market transfer is running; wait for it to finish")
         self.reports = {a: {"state": "Queued", "dry": dry_run} for a in ids}
         self.clean_task = asyncio.create_task(self._clean(ids, dry_run))
+
+    def transferring(self):
+        return any(t and not t.done() for t in (self.gift_task, self.market_task))
 
     async def cancel_cleanup(self):
         if self.clean_task and not self.clean_task.done():
@@ -677,6 +696,8 @@ class Engine:
             raise ValueError("Cleanup is running; wait for it to finish")
         if self.gift_task and not self.gift_task.done():
             raise ValueError("Gifting is running; cancel it or wait for it to finish")
+        if self.market_task and not self.market_task.done():
+            raise ValueError("A black market transfer is running; cancel it or wait for it to finish")
         if self.rotation.busy:
             raise ValueError("The group rotation is switching groups; try again in a minute")
         async with self.transfer_lock:
@@ -1070,6 +1091,8 @@ class Engine:
             if not self.running:
                 return
             self.running = False
+            if self.probe.get("state") in ("last", "next"):
+                self.probe.update(state="Cancelled", pending=[])
             self.supreme.stop()
             self.rotation.stop()
             self.boss.remove_event_handler(self.on_group_message)
@@ -1109,6 +1132,8 @@ class Engine:
             raise ValueError("Gifting is already running")
         if getattr(self, "market_task", None) and not self.market_task.done():
             raise ValueError("A black market transfer is running")
+        if giftroom.purge_busy(self):
+            raise ValueError("Old transfer groups are being removed; try again when it is done")
         if isinstance(levels, str):
             levels = levels.split(",")
         levels = frozenset(x.strip() for x in (levels or []) if x and x.strip())
@@ -1581,6 +1606,8 @@ class Engine:
         while not self.queue.empty():
             self.queue.get_nowait()
         self.latest, self.last_cmd = 0, None
+        if self.probe.get("state") == "last":     # its queue entry is gone: check on the next spawn
+            self.probe["state"] = "next"
         self.newer.set()                    # whoever still waits for an old spawn stops at once
         self.newer = asyncio.Event()
         self.last_spawn, self.alerted = time.monotonic(), False
@@ -2011,6 +2038,7 @@ class Engine:
 
     def remember(self, spawn_id, command, char_id=""):
         media = self.spawn_media.get(spawn_id)
+        self.unanswered.pop(media, None)
         parts = command.split(None, 1)
         if media and len(parts) == 2:
             self.known[media] = (parts[1], str(char_id or ""))
@@ -2249,7 +2277,8 @@ class Engine:
 
     def today_counts(self):
         """Catches per account since the last 03:30 Tehran time."""
-        rows = self.db.rows("SELECT account_id, COUNT(*) AS n FROM history WHERE at>=? GROUP BY account_id",
+        rows = self.db.rows("SELECT COALESCE(origin_id, account_id) AS account_id, COUNT(*) AS n FROM history "
+                            "WHERE at>=? GROUP BY COALESCE(origin_id, account_id)",
                             (tz.last_reset_ts(),))
         return {r["account_id"]: r["n"] for r in rows}
 
@@ -2372,9 +2401,11 @@ class Engine:
             except GameRejected as e:
                 self.log(f"❌ {name}: rejected by the game ({e})")
                 self.fail(aid)
-                if remembered:
-                    self.forget(spawn_id)     # the remembered name was refused either way
-                if parsing.is_incorrect_name(str(e)) and time.monotonic() >= self.helper_distrust \
+                # Only a refusal of the NAME makes the memory wrong: "someone else was first" does not.
+                wrong = parsing.is_incorrect_name(str(e))
+                if remembered and wrong:
+                    self.forget(spawn_id)
+                if wrong and time.monotonic() >= self.helper_distrust \
                         and self.db.settings()["backup_bot"].strip():
                     # 'character name ... is incorrect': the first helper bot's data is stale, so the
                     # SECOND one answers first for a while and this spawn is asked again from it
@@ -2382,14 +2413,18 @@ class Engine:
                     self.log(f"⚠ the game refused the helper's name; the second helper bot answers "
                              f"first for the next {HELPER_SUSPECT // 60} minutes, this spawn is retried")
                     return "forgot"
-                return "forgot" if remembered else "stop"
+                return "forgot" if remembered and wrong else "stop"
             except asyncio.TimeoutError:
                 # After the command was sent the spawn is decided, and a confirmation that still
                 # arrives later is recorded by the ledger. Before it was sent another account may try.
                 self.log(f"❌ {name}: response timed out" + (" (a late confirmation is still recorded)" if track.get("sent") else ""))
                 self.fail(aid, rest=True)
                 if remembered and track.get("sent"):
-                    self.forget(spawn_id)     # some games ignore a wrong name instead of refusing it
+                    # some games ignore a wrong name instead of refusing it; one timeout can also be lag
+                    media = self.spawn_media.get(spawn_id)
+                    self.unanswered[media] += 1
+                    if self.unanswered[media] >= 2:
+                        self.forget(spawn_id)
                 return "stop" if track.get("sent") else "retry"
             except Exception as e:
                 self.log(f"❌ {name}: {desc(e)}")

@@ -674,7 +674,7 @@ def create_app(db, engine, loop):
         elif action == "sync":
             wait(engine.sync_gifts())
         elif action == "room-delete":
-            wait(giftroom.delete_saved(engine))
+            wait(giftroom.delete_requested(engine))
         elif action == "room-purge":
             wait(giftroom.purge_start(engine))
         else:

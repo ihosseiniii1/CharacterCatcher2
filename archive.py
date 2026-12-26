@@ -219,7 +219,12 @@ async def run(engine):
             message = await engine.archive_queue.get()
             stats["queued"] = engine.archive_queue.qsize()
             if message.id not in seen:
-                if not await deliver(engine, client, target, group, src, dst, message, seen):
+                engine.archive_busy = True
+                try:
+                    done = await deliver(engine, client, target, group, src, dst, message, seen)
+                finally:
+                    engine.archive_busy = False
+                if not done:
                     frozen = True
                 elif not frozen and message.id > top:
                     top = message.id        # the live phase moves the cursor too: a restart does not rescan

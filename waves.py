@@ -38,13 +38,14 @@ async def run(engine, accounts, size, open_room, serve, has_left, waiting_for, c
                 continue
             try:
                 room = await open_room(batch)       # the persistent group; the wave's accounts join it
-                if main is None:
-                    main = room
+                if main is not None and main is not room and hasattr(room, "absorb"):
+                    room.absorb(main)       # the earlier wave's leftovers are cleaned with this one
+                main = room
             except asyncio.CancelledError:
                 raise
             except Exception as e:
                 broken += 1
-                if broken >= 5 or not waiting and not queue:
+                if broken >= 3:
                     raise
                 engine.log(f"🎁 The group was not made ({type(e).__name__}: {e}); trying again")
                 waiting.update({a["id"]: a for a in batch})

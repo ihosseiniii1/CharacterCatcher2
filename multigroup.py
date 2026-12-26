@@ -4,7 +4,7 @@ import asyncio
 import random
 import time
 
-from telethon import events, utils
+from telethon import errors, events, utils
 
 import follow
 import parsing
@@ -21,6 +21,8 @@ class MultiGroup:
         self.err = {}       # link -> why it is not working (shown on the group page)
         self.hold = {}      # (account id, chat id or None) -> slow mode ends at
         self.seen = {}
+        self.latest = {}    # chat id -> newest spawn message id
+        self.wait = {}      # account id -> no joining before this (FloodWait)
         self.tasks = []
         self.boss = None
 
@@ -48,7 +50,7 @@ class MultiGroup:
         if self.boss:
             self.boss.remove_event_handler(self.on_message)
         self.tasks, self.boss, self.peers, self.info = [], None, {}, {}
-        self.ids, self.err, self.hold = {}, {}, {}
+        self.ids, self.err, self.hold, self.latest = {}, {}, {}, {}
 
     async def sync(self):
         """Join (and keep checking, so accounts added later join too)."""
@@ -56,6 +58,8 @@ class MultiGroup:
 
         async def one(aid, client):
             async with gate:
+                if self.wait.get(aid, 0) > time.monotonic():
+                    return
                 have = set()
                 for link in self.links():
                     if len(have) >= self.need():
@@ -64,6 +68,10 @@ class MultiGroup:
                     if not acc or not acc["enabled"]:
                         self.peers.pop(aid, None)
                         return
+                    known = self.ids.get(link)
+                    if known in self.peers.get(aid, {}):    # already inside: nothing is asked of Telegram
+                        have.add(known)
+                        continue
                     try:
                         gid, joined = await self.e.supreme.extra._join(client, link)
                         if not gid:
@@ -87,6 +95,11 @@ class MultiGroup:
                             await asyncio.sleep(random.uniform(20, 40))
                     except asyncio.CancelledError:
                         raise
+                    except errors.FloodWaitError as ex:
+                        self.wait[aid] = time.monotonic() + ex.seconds
+                        self.err[link] = f"{acc['name']}: FloodWait {ex.seconds}s"
+                        self.e.log(f"Group {link}: {acc['name']} FloodWait {ex.seconds}s; joining later")
+                        return
                     except Exception as ex:
                         self.err[link] = f"{acc['name']}: {type(ex).__name__}"
                         self.e.log(f"Group {link}: {acc['name']} could not join ({type(ex).__name__}: {ex})")
@@ -133,7 +146,10 @@ class MultiGroup:
             self.seen[(gid, m.id)] = True
             while len(self.seen) > 500:
                 self.seen.pop(next(iter(self.seen)))
-            e.spawn_bg(self.catch(gid, m.id, parsing.spawn_tier(text, m, e.emoji_tier)))
+            tier = parsing.spawn_tier(text, m, e.emoji_tier)
+            self.latest[gid] = max(self.latest.get(gid, 0), m.id)
+            if tier != "ignore":
+                e.spawn_bg(self.catch(gid, m.id, tier))
 
     async def poll(self):
         """Safety net for updates Telegram does not deliver."""
@@ -157,10 +173,15 @@ class MultiGroup:
                     self.e.log(f"Group poll: {type(ex).__name__}")
                     await asyncio.sleep(10)
 
+    def stale(self, gid, spawn_id):
+        return self.k.ONLY_LATEST and spawn_id < self.latest.get(gid, 0)
+
     async def catch(self, gid, spawn_id, tier):
         e, born, tried, tries = self.e, time.monotonic(), set(), 0
         e.log(f"Character spawned in {self.info[gid]['title']} (message {spawn_id})")
         while tries < self.k.MAX_TRIES and time.monotonic() - born < self.k.SPAWN_TTL:
+            if self.stale(gid, spawn_id):
+                return
             # sending=True: accounts that are only asking about the main group's spawn stay usable here
             ok = [a for a in e.eligible(tried, tier, sending=True) if gid in self.peers.get(a["id"], {})
                   and (not a["is_owner"] or tier in ("divine", "mystical", "supreme"))]
@@ -169,7 +190,8 @@ class MultiGroup:
                 await asyncio.sleep(0.3)        # everybody is busy for a moment: wait, do not drop the spawn
                 continue
             tried.add(acc["id"])
-            result = await e.supreme.attempt(acc, gid, spawn_id, born)
+            result = await e.supreme.attempt(acc, gid, spawn_id, born,
+                                             stale=lambda: self.stale(gid, spawn_id))
             if result not in ("retry", "limited"):
                 return
             tries += result == "retry"

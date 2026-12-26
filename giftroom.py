@@ -88,16 +88,35 @@ class Room:
         self.god, self.main_peer = None, None
         self.joined_main = False                        # True only when this run added the guest
         self.dest_aid, self.dest_name = None, "GOD"
+        self.extra = []                 # 🎁 messages of earlier waves in the game group
+        self.old_main = None            # an earlier wave's main-group room the guest still has to leave
+
+    def absorb(self, old):
+        """Take over what an earlier wave of the same run left in the main group."""
+        self.extra += old.extra
+        if old.main:
+            if self.main is None:
+                self.main = old.main    # fallback() reuses it instead of posting another one
+            elif old.main != self.main:
+                self.extra.append(old.main)
+        if old.main_mode:
+            if self.main_mode:
+                self.joined_main = self.joined_main or old.joined_main
+            else:
+                self.old_main = old
+        else:
+            self.old_main = old.old_main
 
     async def delete(self, engine):
         """The anchor message in the game group and the group itself go away (main mode: only the
         anchor goes and the guest leaves — the main group itself is never touched). -> really gone."""
-        if self.main:
-            client, peer, message = self.main
+        for client, peer, message in self.extra + ([self.main] if self.main else []):
             try:
                 await client.delete_messages(peer, [message])
             except Exception as e:
                 engine.log(f"🎁 The gift message in the game group was not deleted ({type(e).__name__})")
+        if self.old_main:
+            await self.old_main.leave_main(engine)
         if self.main_mode:
             return await self.leave_main(engine)
         try:
@@ -180,6 +199,13 @@ async def delete_saved(engine):
         return False
 
 
+async def delete_requested(engine):
+    """The panel's button: never pull the room away from under a running transfer."""
+    if engine.transferring():
+        raise ValueError("یک انتقال در حال اجراست؛ گروه بعد از تمام شدنش خودش حذف می‌شود")
+    return await delete_saved(engine)
+
+
 async def close_room(engine, room):
     """The run is over (or cancelled): the transfer group is deleted — no GIFT chat stays behind.
     The memory is cleared only when the group is really gone, so the panel can retry a failed delete."""
@@ -229,6 +255,7 @@ async def reopen(engine, job, saved, maker_aid, want, dest):
         return None      # the room itself is fine: open_room deletes it before building a fresh one
     except Exception as e:
         engine.log(f"🎁 گروه انتقال قبلی قابل استفاده نیست ({type(e).__name__}: {e})؛ گروه تازه ساخته می‌شود")
+        return None      # it still exists: open_room deletes it before building a fresh one
     drop_room(engine)
     return None
 
@@ -372,7 +399,7 @@ async def open_room(engine, job, recipient, owner, ids, title="GIFT"):
     return room
 
 
-PURGE_TITLE = re.compile(r"^\s*(GIFT|BM)(\s*\d{1,6})?\s*$")   # the titles make_group gives its rooms
+PURGE_TITLE = re.compile(r"^\s*(GIFT|BM)\s*\d{4,6}\s*$")   # the titles make_group gives its rooms
 
 
 def purge_busy(engine):
