@@ -195,8 +195,10 @@ async def joined_chat(client, code, result):
     return info.chat
 
 
-async def add_directly(maker, joiner, channel, chat_id):
-    """Add the account without a link. -> the group as the joiner sees it, or None."""
+async def add_directly(maker, joiner, channel, chat_id, ids=None):
+    """Add the account without a link. -> the group as the joiner sees it, or None.
+    ids: {client: account id} — a FloodWait of the INVITE belongs to the maker, not the joiner,
+    and Telegram punishes inviters with waits of many hours; it must land on the right account."""
     try:
         me = await joiner.get_me()
         if not me.username:
@@ -207,32 +209,39 @@ async def add_directly(maker, joiner, channel, chat_id):
             for dialog in await joiner.get_dialogs(limit=20):
                 if getattr(dialog.entity, "id", None) == chat_id:
                     return dialog.entity
-    except errors.FloodWaitError:
+    except errors.FloodWaitError as e:
+        if ids:
+            e.who = ids.get(maker)      # the invite was sent by the maker's session
         raise
     except (ValueError, errors.RPCError):
         pass    # privacy settings or a restricted account: try a new group
     return None
 
 
-async def bring_in(engine, maker, joiner, channel, chat_id, code):
+async def bring_in(engine, maker, joiner, channel, chat_id, code, ids=None):
     """The joiner enters the group: by the invite link first, then a direct add. -> its view, or None."""
     try:
         joined = await joiner(functions.messages.ImportChatInviteRequest(code))
         return await joined_chat(joiner, code, joined)
-    except errors.FloodWaitError:
+    except errors.FloodWaitError as e:
+        if ids and getattr(e, "who", None) is None:
+            e.who = ids.get(joiner)     # the import was the joiner's own request
         raise
     except errors.UserAlreadyParticipantError:      # already inside, e.g. after an interrupted try
         return (await joiner(functions.messages.CheckChatInviteRequest(code))).chat
     except (ValueError, errors.RPCError) as e:
         engine.log(f"🕶 عضویت با لینک انجام نشد ({type(e).__name__})؛ افزودن مستقیم امتحان می‌شود")
-    return await add_directly(maker, joiner, channel, chat_id)
+    return await add_directly(maker, joiner, channel, chat_id, ids)
 
 
-async def build(engine, job, maker, joiners, label, tries=CREATE_TRIES, title="BM"):
+async def build(engine, job, maker, joiners, label, tries=CREATE_TRIES, title="BM", ids=None):
     """One account builds the temporary group: create it, add the game bot, export the link and bring every
     account in `joiners` in. -> (maker, input channel, {client: that account's view of the group}) or None.
     A maker that Telegram refuses outright (spamreported, too many groups, ...) is not retried — the next
-    account builds instead; other failures are retried once, because the link of a new group can be refused."""
+    account builds instead; other failures are retried once, because the link of a new group can be refused.
+    A FloodWait never fails the whole job: a flooded JOINER is recorded and the build goes on without it,
+    and a flooded MAKER (its invite is what earns the long waits) is passed over — the next candidate builds.
+    ids: {client: account id}, so a FloodWait is recorded on the account that really earned it."""
     for t in range(1, tries + 1):
         job["state"] = f"ساخت گروه موقت ({label}، تلاش {t})" if tries > 1 else f"ساخت گروه موقت ({label})"
         chat, ok = None, False
@@ -244,6 +253,8 @@ async def build(engine, job, maker, joiners, label, tries=CREATE_TRIES, title="B
                 engine.log(f"🕶 {label} اجازهٔ ساخت گروه ندارد ({type(e).__name__}: {e})؛ اکانت بعدی امتحان می‌شود")
                 return None
             except errors.FloodWaitError as e:
+                if ids and ids.get(maker) is not None:
+                    engine.on_flood(ids.get(maker), e.seconds)
                 engine.log(f"🕶 {label} فعلاً نمی‌تواند گروه بسازد (FloodWait {e.seconds}s)؛ اکانت بعدی امتحان می‌شود")
                 return None
             chat = made.chats[0]
@@ -253,15 +264,32 @@ async def build(engine, job, maker, joiners, label, tries=CREATE_TRIES, title="B
             link = (await maker(functions.messages.ExportChatInviteRequest(utils.get_input_peer(chat)))).link
             code = link.rsplit("/", 1)[-1].lstrip("+")
             await brain.nap(engine, 0.5, 0.9)      # a link of a brand new group may not be accepted at once
-            seen = await asyncio.gather(*(bring_in(engine, maker, j, channel, chat.id, code) for j in joiners))
-            views = {j: v for j, v in zip(joiners, seen) if v is not None}
-            if len(views) < len(joiners):
-                raise RuntimeError("عضویت اکانت‌ها در گروه موقت کامل نشد")
+            seen = await asyncio.gather(*(bring_in(engine, maker, j, channel, chat.id, code, ids)
+                                          for j in joiners), return_exceptions=True)
+            views = {}
+            for j, res in zip(joiners, seen):
+                if isinstance(res, errors.FloodWaitError):
+                    who = getattr(res, "who", None)
+                    if who is None and ids:
+                        who = ids.get(j)
+                    if who is not None:
+                        engine.on_flood(who, res.seconds)
+                elif isinstance(res, BaseException):
+                    engine.log(f"🕶 عضویت یکی از اکانت‌ها ناکام ماند ({type(res).__name__}: {res})")
+                elif res is not None:
+                    views[j] = res
+            if not views and joiners:
+                raise RuntimeError("هیچ اکانتی عضو گروه موقت نشد")
             ok = True
             return maker, channel, {maker: chat, **views}
         except errors.FloodWaitError as e:
-            engine.log(f"🕶 ساخت گروه متوقف شد: عضویت اکانت با FloodWait {e.seconds}s")
-            raise
+            if ids and getattr(e, "who", None) is None:
+                e.who = ids.get(maker)      # the bot invite or the link export was the maker's request
+            who = getattr(e, "who", None)
+            if who is not None:
+                engine.on_flood(who, e.seconds)
+            engine.log(f"🕶 ساخت گروه با FloodWait {e.seconds}s رد شد؛ اکانت بعدی امتحان می‌شود")
+            return None
         except Exception as e:
             engine.log(f"🕶 ساخت گروه موقت ناکام ماند ({label}، تلاش {t}: {type(e).__name__}: {e})")
         finally:
@@ -276,44 +304,40 @@ async def build(engine, job, maker, joiners, label, tries=CREATE_TRIES, title="B
 
 async def make_group(engine, job, clients, order, title="BM"):
     """A temporary group holding every participant (all sources + the destination) and the game bot.
-    clients: {account_id: client}; order: the account ids in build-attempt order.
+    clients: {account_id: client}; order: the account ids that take part.
     -> (maker's client, maker's input channel, {client: that account's view of the group})
 
-    The first candidate builds the group; if Telegram refuses it (spamreported, too many groups, ...),
-    the next candidate tries, and when none of the participants can, other enabled accounts of the
-    panel build it for them, one after another. Whoever built it is returned as the maker — only the
-    maker can delete the group at the end — while every participant joins it as a member."""
+    A RANDOM capable account builds the group — never always the same one: the invites of a group
+    (the game bot, the direct adds) are what earn Telegram's long FloodWaits, so they have to be
+    spread over the accounts. The candidates are the participants plus the other enabled accounts;
+    whoever Telegram refuses or who is in a FloodWait is passed over and the next one builds."""
+
     party = list(clients.values())
-    for aid in order:
-        label = engine.db.account(aid)
-        made = await build(engine, job, clients[aid], [c for c in party if c is not clients[aid]],
-                           f"اکانت {label['name'] if label else aid}",
-                           tries=CREATE_TRIES if aid == order[0] else 1, title=title)
-        if made is not None:
-            return made
-    for hid in other_makers(engine, party):
-        acc = engine.db.account(hid) or {}
-        name = acc.get("name") or f"اکانت {hid}"
-        job["state"] = f"ساخت گروه موقت با کمک {name}"
-        try:
-            maker = await online(engine, hid)
-        except Exception as e:
-            engine.log(f"🕶 اکانت کمکی {name} وصل نشد ({type(e).__name__}: {e})")
-            continue
-        made = await build(engine, job, maker, party, f"اکانت کمکی {name}", tries=1, title=title)
-        if made is not None:
-            return made
-    raise RuntimeError("هیچ اکانتی نتوانست گروه موقت را بسازد (فرستنده‌ها، مقصد و اکانت‌های کمکی همه محدود بودند)")
-
-
-def other_makers(engine, party):
-    """Ids of other enabled panel accounts (online ones first) that may build the group when none of
-    the participants is allowed to. The participants themselves are never candidates."""
     used = {aid for aid, c in engine.clients.items() if any(c is p for p in party)}
     ids = [r["id"] for r in engine.db.rows("SELECT id FROM accounts WHERE enabled=1 ORDER BY id")
            if r["id"] not in used and not engine.flooded(r["id"])]
-    return ([aid for aid in ids if aid in engine.clients]
-            + [aid for aid in ids if aid not in engine.clients])[:EXTRA_MAKERS]
+    helpers = [aid for aid in ids if aid in engine.clients] + [aid for aid in ids if aid not in engine.clients]
+    participants = [aid for aid in order if aid in clients and not engine.flooded(aid)]
+    candidates = participants + helpers[:EXTRA_MAKERS]
+    random.shuffle(candidates)      # a random capable account builds — the load spreads over all of them
+    who = {clients[aid]: aid for aid in candidates if aid in clients}
+    for aid in candidates:
+        acc = engine.db.account(aid) or {}
+        name = acc.get("name") or f"اکانت {aid}"
+        client = clients.get(aid)
+        if client is None:
+            job["state"] = f"ساخت گروه موقت با کمک {name}"
+            try:
+                client = await online(engine, aid)
+            except Exception as e:
+                engine.log(f"🕶 اکانت کمکی {name} وصل نشد ({type(e).__name__}: {e})")
+                continue
+            who[client] = aid
+        made = await build(engine, job, client, [c for c in party if c is not client],
+                           f"اکانت {name}", ids=who, title=title)
+        if made is not None:
+            return made
+    raise RuntimeError("هیچ اکانتی نتوانست گروه موقت را بسازد (همه محدود یا پُر بودند)")
 
 
 SKIP_REST = ("spam", "ignor", "too fast")   # bot refusals that end this source account for now
@@ -442,11 +466,9 @@ async def run(engine, srcs, dst):
                 job["state"] = f"منتظر پایان FloodWait: {count} اکانت ({seconds} ثانیه)"
 
         async def close(room, at_once=False):
-            if room.keep:
-                return
-            if not at_once and room.last:
-                await asyncio.sleep(max(0, gifts.DELETE_AFTER - (time.monotonic() - room.last)))
-            await room.delete(engine)
+            # The transfer room persists for every transfer and gift (one group for all of them);
+            # it is deleted only via the panel. Nothing to do here.
+            room.last = time.monotonic()
 
         await waves.run(engine, [a for a, _ in plan], gifts.PARALLEL, open_room, serve,
                         lambda a: bool(left[a["id"]]), waiting_for, close)

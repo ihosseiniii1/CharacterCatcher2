@@ -2,7 +2,8 @@
 
 A shareable, read-only page: whoever opens the link sees every anime of the catch history and
 its characters (picture, name, ID, rarity, catch counts) and can step through the pictures with
-the existing full-view page (/view/<id>). The link carries the picture key `k` — the same key that
+the existing full-view page (/view/<id>). Inside one anime a capsule search bar sits next to the
+rarity chips and filters just that anime's characters by name or ID. The link carries the picture key `k` — the same key that
 unlocks /img and /view — so it unlocks pictures and these read-only lists, never the API or the
 panel. Lists come from /api/viewer/* (the same queries the panel's collection uses, guarded by the
 key instead of the token); everything else happens in the page. Rotating the panel token (the
@@ -86,9 +87,14 @@ main{max-width:1180px;margin:0 auto;padding:20px clamp(14px,4vw,28px) 40px}
 .abar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:2px 0 14px}
 .abar h2{margin:0;font-size:17px;overflow-wrap:anywhere}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 14px}
-.chip{padding:4px 13px;border-radius:99px;border:1px solid var(--line);background:var(--surf2);font-size:12.5px;font-weight:600;transition:transform .15s,filter .15s}
+.chip{display:inline-flex;align-items:center;gap:7px;padding:4px 13px;border-radius:99px;border:1px solid var(--line);background:var(--surf2);font-size:12.5px;font-weight:600;transition:transform .15s,filter .15s}
+.chip .cc{font-variant-numeric:tabular-nums;font-size:11px;opacity:.72}
 .chip:hover{filter:brightness(1.06)}.chip:active{transform:scale(.96)}
 .chip[aria-pressed=true]{color:#fff;background:linear-gradient(120deg,var(--acc),var(--acc2));border-color:transparent;box-shadow:0 8px 18px -10px var(--acc)}
+.chipsbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 14px}
+.chipsbar .chips{margin:0}
+.csearch{flex:1 1 210px;max-width:340px;min-width:160px;padding:8px 16px;border-radius:99px;border:1px solid var(--line);background:var(--surf2);outline:none;transition:border-color .2s,box-shadow .2s}
+.csearch:focus{border-color:var(--acc);box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 22%,transparent)}
 .more{display:grid;place-items:center;margin:18px 0 4px}
 
 /* ---- anime cards ---- */
@@ -153,7 +159,10 @@ footer svg{width:14px;height:14px;opacity:.7}
 <main>
  <div id="note"></div>
  <div id="abar" class="abar" hidden></div>
- <div id="chips" class="chips" hidden></div>
+ <div id="chipsbar" class="chipsbar" hidden>
+  <div id="chips" class="chips" hidden></div>
+  <input type="search" class="csearch" id="cq" placeholder="جستجو در همین انیمه…" aria-label="جستجوی کاراکتر در این انیمه">
+ </div>
  <div id="grid" class="acards" aria-live="polite"></div>
  <div id="more"></div>
  <p class="small-note">این صفحه فقط برای نمایش است؛ برای دیدن بزرگ هر عکس روی کاراکتر بزن.</p>
@@ -215,13 +224,16 @@ const SKG=(cls,n)=>'<div class="'+cls+'" style="grid-column:1/-1">'+Array.from({
 
 /* ---- painting ---- */
 function note(t,bad){$('note').innerHTML=t?'<div class="note'+(bad?' bad':'')+'">'+t+'</div>':''}
-function paintBar(){const b=$('abar'),ch=$('chips');
- if(!V.anime){b.hidden=true;b.innerHTML='';ch.hidden=true;ch.innerHTML='';return}
- const rs=[...new Set((V.chars||[]).map(c=>c.rarity||'?'))];
+function paintBar(){const b=$('abar'),cb=$('chipsbar'),ch=$('chips'),q=$('q');
+ if(!V.anime){b.hidden=true;b.innerHTML='';cb.hidden=true;ch.hidden=true;ch.innerHTML='';q.hidden=false;return}
+ const all=V.chars||[],rs=[...new Set(all.map(c=>c.rarity||'?'))],cnt={};
+ all.forEach(c=>{const k=c.rarity||'?';cnt[k]=(cnt[k]||0)+1});
  b.hidden=false;b.innerHTML='<button class="btn" data-a="aback"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>همه‌ی انیمه‌ها</button>'+
-  '<h2>'+esc(V.anime)+'</h2>'+(V.chars?'<span class="badge">'+fa(V.chars.length)+' کاراکتر</span>':'');
+  '<h2>'+esc(V.anime)+'</h2>'+(V.chars?'<span class="badge">'+fa(all.length)+' کاراکتر</span>':'');
+ q.hidden=true;cb.hidden=false;                                    /* inside an anime the inline search takes over */
  ch.hidden=rs.length<2;
- ch.innerHTML=rs.length<2?'':[['all','همه'],...rs.map(r=>[r,esc(r)])].map(x=>'<button class="chip" data-a="rar" data-v="'+x[0]+'" aria-pressed="'+(V.rar===x[0])+'">'+x[1]+'</button>').join('')}
+ ch.innerHTML=rs.length<2?'':[['all','همه',all.length],...rs.map(r=>[r,esc(r),cnt[r]||0])]
+  .map(x=>'<button class="chip" data-a="rar" data-v="'+x[0]+'" aria-pressed="'+(V.rar===x[0])+'"><span>'+x[1]+'</span><span class="cc">'+fa(x[2])+'</span></button>').join('')}
 function paint(){paintBar();const g=$('grid'),m=$('more');
  if(V.anime){                                    /* one anime: its characters */
   if(!V.chars){g.className='cgrid';g.innerHTML=V.err?'':SKG('cgrid',10);m.innerHTML='';
@@ -250,11 +262,11 @@ async function loadList(){const my=++V.busy;V.err='';paint();
   const b=$('nb');b.hidden=!V.list.length;b.textContent=V.list.length?fa(V.list.length)+' انیمه':''}
  catch(e){if(my!==V.busy)return;V.err=e.message}
  paint()}
-async function openAnime(name){const my=++V.busy;V.anime=name;V.chars=null;V.rar='all';V.clim=120;V.sr=null;V.err='';paint();
+async function openAnime(name){const my=++V.busy;V.anime=name;V.chars=null;V.rar='all';V.clim=120;V.sr=null;V.err='';V.aq='';$('cq').value='';paint();
  try{const r=await get('/api/viewer/characters?name='+encodeURIComponent(name));if(my!==V.busy)return;V.chars=r.characters;if(r.name)V.anime=r.name}
  catch(e){if(my!==V.busy)return;V.err=e.message}
  paint()}
-function closeAnime(){V.anime='';V.chars=null;V.sr=null;V.err='';V.alim=120;paint()}
+function closeAnime(){V.anime='';V.chars=null;V.sr=null;V.err='';V.alim=120;V.aq=$('q').value.trim();$('cq').value='';paint()}
 
 /* ---- search: anime names locally, characters through the API ---- */
 let st=0,mark=0;
@@ -265,6 +277,10 @@ $('q').addEventListener('input',()=>{clearTimeout(st);st=setTimeout(()=>{const q
  const my=++V.busy;mark++;paint();                                 /* skeleton while asking */
  setTimeout(async()=>{if(mark!==st)return;try{const r=await get('/api/viewer/search?q='+encodeURIComponent(q));
   if(my!==V.busy)return;V.sr=r.characters;V.sq=q;V.alim=120}catch(e){if(my!==V.busy)return;V.sr=null;V.err=e.message}paint()},200)},220)});
+
+/* ---- per-anime search bar: filters only the open anime's characters, next to the chips ---- */
+let st2=0;
+$('cq').addEventListener('input',()=>{clearTimeout(st2);st2=setTimeout(()=>{V.aq=$('cq').value.trim();V.clim=120;paint()},150)});
 
 /* ---- hash routing: #a=<slug> is one anime ---- */
 function route(){const h=location.hash.replace(/^#a=/,'');

@@ -49,7 +49,7 @@ RECEIPT_GRACE = 1.0     # more than one receipt may follow the first one: this l
 PAUSE = (0.6, 1.2)      # random pause between two commands of one account (the previous one is already confirmed)
 MAX_STREAK = 2          # this many failures in a row move on to the next account
 SYNC_TTL = 900          # the archive is not read again for a run that starts this soon after the last sync
-DELETE_AFTER = 10       # the gift group is deleted this long after the last gift
+# (the gift group is no longer deleted after the run: the transfer room persists)
 GOD = 338266658         # the only receiver of group gifts; its own characters are not counted
 _NOT_AT_GOD = f"account_id NOT IN (SELECT id FROM accounts WHERE tg_id={GOD})"
 
@@ -592,8 +592,8 @@ async def gift_account(engine, acc, items, peer, reply_to, levels, ctx):
 
 
 async def run(engine, levels):
-    """The whole job: archive sync, a temporary group with only the holding accounts, several accounts
-    gifting side by side, and the group deleted DELETE_AFTER seconds after the last gift."""
+    """The whole job: archive sync, then every holding account gathers in the ONE persistent transfer
+    room (a new group is not made per gift) and several accounts gift side by side."""
     stats = engine.gift_stats
     workers, ctx = [], None
     try:
@@ -676,12 +676,9 @@ async def run(engine, levels):
                 stats.update(state=f"Waiting for FloodWait ({seconds}s)", current="", account="")
 
         async def close(room, at_once=False):
-            if room.keep:
-                engine.log("🎁 The gift group is kept: check the deals without a receipt by hand")
-                return
-            if not at_once:
-                await asyncio.sleep(max(0, DELETE_AFTER - (time.monotonic() - room.last)))
-            await room.delete(engine)
+            # The transfer room persists: every run and every wave reuses the same group, so a new
+            # group is not made per gift. It is deleted only via the panel (حذف گروه انتقال).
+            room.last = time.monotonic()
 
         engine.log(f"🎁 Gift run started for {', '.join(sorted(levels))}: {stats['total']} characters from "
                    f"{len(counts)} accounts, {PARALLEL} accounts at a time")

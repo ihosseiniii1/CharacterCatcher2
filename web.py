@@ -19,6 +19,7 @@ import backup
 import brain
 import codes
 import extra_groups
+import giftroom
 import gifts
 import host
 import joins
@@ -228,7 +229,7 @@ def create_app(db, engine, loop):
                        busy=bool(engine.job and not engine.job.done()),
                        archive=dict(engine.archive_stats),
                        imgkey=image_key(),
-                       gift=dict(engine.gift_stats),
+                       gift=dict(engine.gift_stats, room=bool(giftroom.saved_room(engine)[0])),
                        botarchive=dict(engine.botarchive_stats, **pacer.of(engine).view()),
                        perf=engine.perf_view(),
                        gifting=bool(engine.gift_task and not engine.gift_task.done()),
@@ -672,6 +673,8 @@ def create_app(db, engine, loop):
             wait(engine.cancel_gifts())
         elif action == "sync":
             wait(engine.sync_gifts())
+        elif action == "room-delete":
+            wait(giftroom.delete_saved(engine))
         else:
             raise ValueError("unknown action")
         return jsonify(ok=True)

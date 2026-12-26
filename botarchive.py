@@ -429,22 +429,25 @@ async def sync(engine, full):
             return await carry_media(engine, owner, peer, card.media_of(message))
 
     async def step(message, ready):
-        """-> False when the pass has to stop here."""
+        """-> False when this message needs another try (at the end of this pass). A message is
+        passed over only after TRIES failures, so ONE stubborn message never holds the rest back."""
         try:
-            return await copy_one(engine, owner, peer, src, message, done, ready, pool=pool)
+            ok = await copy_one(engine, owner, peer, src, message, done, ready, pool=pool)
+            if ok:
+                engine.copy_fails.pop(message.id, None)     # it worked: the fail counter starts fresh
+            return ok
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            if "RICH_MESSAGE" in str(e).upper():
-                raise
             fails = engine.copy_fails[message.id] = engine.copy_fails.get(message.id, 0) + 1
             engine.log(f"🗂 Message {message.id} not copied ({type(e).__name__}: {e}); try {fails}")
             if fails < TRIES:
-                return False    # the order is kept: the same message is tried again first
+                return False
             stats["failed"] = stats.get("failed", 0) + 1
-            return True
+            return True         # passed over for now: the pass goes on, the backup keeps the card
 
     queue = collections.deque()     # (message, picture being carried ahead or None): oldest first
+    retry = collections.deque()     # what failed once: one more try before the pass ends
     try:
         async for message in owner.iter_messages(source, reverse=True, min_id=start, wait_time=0):
             if not on(engine):
@@ -457,11 +460,18 @@ async def sync(engine, full):
                 continue
             new = record_of(message) is not None
             queue.append((message, asyncio.ensure_future(fetch(message)) if new else None))
-            if len(queue) >= AHEAD and not await step(*queue.popleft()):
-                return
+            if len(queue) >= AHEAD:
+                item = queue.popleft()
+                if not await step(*item):
+                    retry.append(item)
         while queue:
-            if not on(engine) or not await step(*queue.popleft()):
+            item = queue.popleft()
+            if not await step(*item):
+                retry.append(item)
+        while retry:                # the pass never abandons the rest: every failed card is tried again
+            if not on(engine):
                 return
+            await step(*retry.popleft())
         in_step = await edit_many(engine, owner, peer, src, old, done, pool) and in_step
         if on(engine):
             stats["state"] = "Active" if in_step else "Retrying"
@@ -486,7 +496,9 @@ async def contents(client, source):
 
 
 def point_to(engine, old, new, link):
-    """The archive setting and the "already sent" memory move to the new group."""
+    """The archive setting and the "already sent" memory move to the new group. From now on the
+    new group IS the archive for good: every new catch goes there and nothing points at the old
+    group any more — even a later bot-archive run builds a fresh group of its own."""
     engine.db.run("UPDATE OR IGNORE archive SET dst=? WHERE dst=?", (new, old))
     for key, value in engine.db.settings().items():
         if key.startswith("archive_cursor:") and key.endswith(f":{old}"):
@@ -494,6 +506,8 @@ def point_to(engine, old, new, link):
     engine.db.set("archive_group", link)
     engine.db.set("bot_archive_on", "0")
     engine.db.set("bot_archive_move", "")
+    engine.db.set("bot_archive", "")
+    engine.db.set("bot_archive_ready", "")
 
 
 async def move(engine):
@@ -521,9 +535,18 @@ async def move(engine):
             copied, _ = await contents(owner, group)
             missing = sum((have - copied).values())
             if missing:
-                stats["state"] = f"Not moved: {missing} character(s) missing in the new group"
-                engine.log(f"🗂 {missing} character(s) are not in the new archive yet; the old one is kept")
-                return False
+                # A card that failed TRIES times cannot hold the switch hostage for ever: it is in
+                # the text backup. The move goes on when every missing card is one the copy gave up
+                # on AND they are a small part of the archive — an archive that could not be copied
+                # at all is never swapped for an empty group.
+                stuck = sum(1 for f in engine.copy_fails.values() if f >= TRIES)
+                total = sum(have.values())
+                if missing > stuck or missing * 2 > total:
+                    stats["state"] = f"Not moved: {missing} character(s) missing in the new group"
+                    engine.log(f"🗂 {missing} character(s) are not in the new archive yet; the old one is kept")
+                    return False
+                engine.log(f"🗂 {missing} character(s) could not be posted after {TRIES} tries each; "
+                           "they are kept in the text backup and the move goes on")
             os.makedirs(os.path.dirname(BACKUP), exist_ok=True)
             with open(BACKUP, "a", encoding="utf-8") as f:
                 f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in records)
@@ -559,6 +582,7 @@ async def loop(engine):
         try:
             await sync(engine, full)
             if engine.botarchive_stats.get("state") != "Active":
+                await asyncio.sleep(30)     # a pass that ended early gets a breath before the next scan
                 continue
             if full:
                 last_full = time.monotonic()
