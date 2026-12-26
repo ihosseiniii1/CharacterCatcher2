@@ -675,6 +675,8 @@ def create_app(db, engine, loop):
             wait(engine.sync_gifts())
         elif action == "room-delete":
             wait(giftroom.delete_saved(engine))
+        elif action == "room-purge":
+            wait(giftroom.purge_start(engine))
         else:
             raise ValueError("unknown action")
         return jsonify(ok=True)

@@ -1,12 +1,11 @@
 """Black market: move chosen characters from one or many panel accounts to one destination account.
 
 A temporary supergroup is made (every source account + the destination + the game bot), every character is
-given with /cgift one at a time (the next only after the receipt), then the group is deleted.
+given with /cgift one at a time (the next only after the receipt), and the group is DELETED as soon as
+the transfer ends — also when it is cancelled: no BM chat stays behind in the chat lists.
 
 One character that fails (no longer in the sender's harem, the bot refuses, no answer) never stops the
-transfer: it is logged, counted and skipped, and the rest is still given. Only when every character had
-its turn the temporary group is deleted — and when a Confirm stayed without a receipt, the group stays
-so the result can be checked by hand.
+transfer: it is logged, counted and skipped, and the rest is still given.
 
 Who does what is decided automatically (brain.py):
  - the payload may name the sources ({items: [{aid, ids}]}, or legacy {from, ids}), or only the characters
@@ -43,6 +42,12 @@ CREATE_TRIES = 2        # one party may build its group this often (the link of 
 CANT = tuple(getattr(errors, n) for n in ("UserRestrictedError", "UserChannelsTooMuchError", "ChannelsTooMuchError",
                                           "UserDeactivatedError", "UserDeactivatedBanError", "PhoneNumberBannedError")
              if hasattr(errors, n))
+
+
+class AllLimited(RuntimeError):
+    """No enabled account may create a group right now (all limited, flooded or full). The caller
+    (giftroom.open_room) answers with the main-group fallback: GOD joins the main group and the
+    transfer happens there — see giftroom.main_room."""
 
 
 def target_tg(db_rows):
@@ -234,8 +239,9 @@ async def bring_in(engine, maker, joiner, channel, chat_id, code, ids=None):
     return await add_directly(maker, joiner, channel, chat_id, ids)
 
 
-async def build(engine, job, maker, joiners, label, tries=CREATE_TRIES, title="BM", ids=None):
-    """One account builds the temporary group: create it, add the game bot, export the link and bring every
+async def build(engine, job, maker, joiners, label, tries=CREATE_TRIES, title="BM", ids=None, pre=None):
+    """One account builds the temporary group: create it (or take the group `pre` = (chat, channel) that
+    the parallel scan race already made), add the game bot, export the link and bring every
     account in `joiners` in. -> (maker, input channel, {client: that account's view of the group}) or None.
     A maker that Telegram refuses outright (spamreported, too many groups, ...) is not retried — the next
     account builds instead; other failures are retried once, because the link of a new group can be refused.
@@ -246,19 +252,19 @@ async def build(engine, job, maker, joiners, label, tries=CREATE_TRIES, title="B
         job["state"] = f"ساخت گروه موقت ({label}، تلاش {t})" if tries > 1 else f"ساخت گروه موقت ({label})"
         chat, ok = None, False
         try:
-            try:
-                made = await maker(functions.channels.CreateChannelRequest(
-                    title=f"{title} {random.randint(1000, 9999)}", about="temporary", megagroup=True))
-            except CANT as e:
-                engine.log(f"🕶 {label} اجازهٔ ساخت گروه ندارد ({type(e).__name__}: {e})؛ اکانت بعدی امتحان می‌شود")
-                return None
-            except errors.FloodWaitError as e:
-                if ids and ids.get(maker) is not None:
-                    engine.on_flood(ids.get(maker), e.seconds)
-                engine.log(f"🕶 {label} فعلاً نمی‌تواند گروه بسازد (FloodWait {e.seconds}s)؛ اکانت بعدی امتحان می‌شود")
-                return None
-            chat = made.chats[0]
-            channel = utils.get_input_channel(chat)
+            if pre is not None:                # the scan race already created this group with this maker
+                chat, channel = pre
+            else:
+                try:
+                    chat, channel = await create_channel(maker, title)
+                except CANT as e:
+                    engine.log(f"🕶 {label} اجازهٔ ساخت گروه ندارد ({type(e).__name__}: {e})؛ اکانت بعدی امتحان می‌شود")
+                    return None
+                except errors.FloodWaitError as e:
+                    if ids and ids.get(maker) is not None:
+                        engine.on_flood(ids.get(maker), e.seconds)
+                    engine.log(f"🕶 {label} فعلاً نمی‌تواند گروه بسازد (FloodWait {e.seconds}s)؛ اکانت بعدی امتحان می‌شود")
+                    return None
             bot = await maker.get_input_entity(await bot_username(engine, maker))
             await maker(functions.channels.InviteToChannelRequest(channel, [bot]))
             link = (await maker(functions.messages.ExportChatInviteRequest(utils.get_input_peer(chat)))).link
@@ -307,40 +313,97 @@ async def make_group(engine, job, clients, order, title="BM"):
     clients: {account_id: client}; order: the account ids that take part.
     -> (maker's client, maker's input channel, {client: that account's view of the group})
 
-    A RANDOM capable account builds the group — never always the same one: the invites of a group
-    (the game bot, the direct adds) are what earn Telegram's long FloodWaits, so they have to be
-    spread over the accounts. The candidates are the participants plus the other enabled accounts;
-    whoever Telegram refuses or who is in a FloodWait is passed over and the next one builds."""
+    WHO can build is scanned in ONE step: every enabled account asks Telegram for a brand-new group at
+    the same moment — the scan takes seconds even with 50 accounts instead of testing them one by one.
+    Only the accounts Telegram lets create a group stay in the race; a RANDOM one of them wins and
+    equips its group (game bot, link, joiners) — never always the same one: the invites of a group are
+    what earn Telegram's long FloodWaits, so they spread over the accounts. Every losing account's
+    throwaway group is deleted the moment the winner is chosen."""
 
     party = list(clients.values())
     used = {aid for aid, c in engine.clients.items() if any(c is p for p in party)}
-    ids = [r["id"] for r in engine.db.rows("SELECT id FROM accounts WHERE enabled=1 ORDER BY id")
-           if r["id"] not in used and not engine.flooded(r["id"])]
-    helpers = [aid for aid in ids if aid in engine.clients] + [aid for aid in ids if aid not in engine.clients]
+    enabled = [r["id"] for r in engine.db.rows("SELECT id FROM accounts WHERE enabled=1 ORDER BY id")
+               if r["id"] not in used and not engine.flooded(r["id"])]
     participants = [aid for aid in order if aid in clients and not engine.flooded(aid)]
-    candidates = participants + helpers[:EXTRA_MAKERS]
-    random.shuffle(candidates)      # a random capable account builds — the load spreads over all of them
-    who = {clients[aid]: aid for aid in candidates if aid in clients}
-    for aid in candidates:
+    candidates = list(dict.fromkeys(participants + enabled))[:RACE_MAX]
+    job["state"] = f"اسکن اکانت‌های سازنده ({len(candidates)} اکانت هم‌زمان)"
+
+    gate = asyncio.Semaphore(RACE_CONNECT)
+
+    async def prep(aid):
+        client = clients.get(aid)
+        if client is not None:
+            return aid, client
+        async with gate:
+            return aid, await online(engine, aid)      # offline accounts connect side by side
+
+    prepped = await asyncio.gather(*(prep(a) for a in candidates), return_exceptions=True)
+    ready = []
+    for r in prepped:
+        if isinstance(r, BaseException):
+            engine.log(f"🕶 یک اکانت برای اسکن سازنده‌ها وصل نشد ({type(r).__name__}: {r})")
+        else:
+            ready.append(r)
+    who = {client: aid for aid, client in ready}       # every FloodWait lands on its own account
+
+    scanned = await asyncio.gather(*(create_channel(c, title) for _a, c in ready), return_exceptions=True)
+    winners, refused, held = [], 0, 0
+    for (aid, client), res in zip(ready, scanned):
+        if not isinstance(res, BaseException):
+            winners.append((aid, client, res[0], res[1]))   # (aid, client, chat, input channel)
+        elif isinstance(res, CANT):
+            refused += 1
+        elif isinstance(res, errors.FloodWaitError):
+            held += 1                          # the burst itself: no wait is recorded on the account
+        else:
+            engine.log(f"🕶 ساخت گروه آزمایشی برای یک اکانت رد شد ({type(res).__name__}: {res})")
+    if refused:
+        engine.log(f"🕶 {refused} اکانت اصلاً اجازهٔ ساخت گروه ندارند؛ از فهرست سازنده‌ها حذف شدند")
+    if held:
+        engine.log(f"🕶 {held} اکانت همین حالا اجازهٔ ساخت ندارند (FloodWait)؛ این دور کنار گذاشته شدند")
+    if not winners:
+        raise AllLimited("هیچ اکانتی نتوانست گروه موقت را بسازد (همه محدود یا پُر بودند)")
+    random.shuffle(winners)         # a random capable account builds — the load spreads over all of them
+    engine.log(f"🕶 {len(winners)} اکانت توانستند گروه بسازند؛ سازنده تصادفی انتخاب می‌شود")
+
+    async def drop(race_chat):
+        _aid, client, _chat, channel = race_chat
+        try:
+            await client(functions.channels.DeleteChannelRequest(channel))
+        except Exception as e:
+            engine.log(f"🕶 گروه آزمایشی یک اکانت حذف نشد ({type(e).__name__})")
+
+    made, won_at = None, -1
+    for i, (aid, client, chat, channel) in enumerate(winners):
         acc = engine.db.account(aid) or {}
         name = acc.get("name") or f"اکانت {aid}"
-        client = clients.get(aid)
-        if client is None:
-            job["state"] = f"ساخت گروه موقت با کمک {name}"
-            try:
-                client = await online(engine, aid)
-            except Exception as e:
-                engine.log(f"🕶 اکانت کمکی {name} وصل نشد ({type(e).__name__}: {e})")
-                continue
-            who[client] = aid
         made = await build(engine, job, client, [c for c in party if c is not client],
-                           f"اکانت {name}", ids=who, title=title)
+                           f"اکانت {name}", ids=who, title=title, pre=(chat, channel), tries=1)
         if made is not None:
-            return made
-    raise RuntimeError("هیچ اکانتی نتوانست گروه موقت را بسازد (همه محدود یا پُر بودند)")
+            won_at = i
+            break                               # the loser groups go away right after this
+    if made is None:
+        await asyncio.gather(*(drop(w) for w in winners), return_exceptions=True)
+        raise AllLimited("هیچ اکانتی نتوانست گروه موقت را بسازد (همه محدود یا پُر بودند)")
+    await asyncio.gather(*(drop(w) for i, w in enumerate(winners) if i != won_at),
+                         return_exceptions=True)        # only the winner's group survives
+    return made
 
 
 SKIP_REST = ("spam", "ignor", "too fast")   # bot refusals that end this source account for now
+
+
+async def create_channel(maker, title):
+    """CreateChannelRequest only: a brand-new megagroup with a random number in its title.
+    -> (chat, input channel); CANT / FloodWaitError pass through untouched."""
+    made = await maker(functions.channels.CreateChannelRequest(
+        title=f"{title} {random.randint(1000, 9999)}", about="temporary", megagroup=True))
+    chat = made.chats[0]
+    return chat, utils.get_input_channel(chat)
+
+
+RACE_CONNECT = 20       # accounts connecting at the same moment before the builder scan
+RACE_MAX = 80           # at most this many accounts join the create race in one burst
 
 
 async def hand_over(engine, job, acc, peer, anchor_id, item):
@@ -448,7 +511,7 @@ async def run(engine, srcs, dst):
                     job["fail"] = job.get("fail", 0) + 1
                     gifts.record_missing(engine, ctx, acc, item)
                 elif outcome == "unsure":       # counted on its own
-                    room.keep = True
+                    pass
                 elif outcome == "stop" and engine.flooded(aid):
                     ids.appendleft(cid)         # not given: stays for the group after the FloodWait
                 else:
@@ -466,9 +529,9 @@ async def run(engine, srcs, dst):
                 job["state"] = f"منتظر پایان FloodWait: {count} اکانت ({seconds} ثانیه)"
 
         async def close(room, at_once=False):
-            # The transfer room persists for every transfer and gift (one group for all of them);
-            # it is deleted only via the panel. Nothing to do here.
-            room.last = time.monotonic()
+            # the transfer is over — also when it is cancelled (waves.run calls close in its finally):
+            # the group is deleted at once, so no BM chat stays in the accounts' chat lists.
+            await giftroom.close_room(engine, room)
 
         await waves.run(engine, [a for a, _ in plan], gifts.PARALLEL, open_room, serve,
                         lambda a: bool(left[a["id"]]), waiting_for, close)
@@ -476,7 +539,7 @@ async def run(engine, srcs, dst):
         job["state"] = "تمام شد" if not unsure else f"تمام شد ({unsure} نامشخص)"
         if unsure:
             job["error"] = (f"{unsure} کاراکتر بعد از Confirm رسیدی نیامد؛ معلوم نیست گیفت شدند یا نه. "
-                            "گروه موقت برای بررسی باقی ماند")
+                            "با «بررسی و اصلاح وضعیت‌ها» در صفحهٔ گیفت وضعیت‌ها را چک کن")
     except asyncio.CancelledError:
         job["state"] = "لغو شد"
         raise

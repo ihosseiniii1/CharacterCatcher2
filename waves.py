@@ -1,8 +1,8 @@
 """Who gifts when. Accounts go in waves of `size`; the next wave starts when the whole wave is through.
 ONE room holds every selected account of the run: the first wave opens it, and every later wave (also
-one that just came out of a FloodWait) joins the SAME group — a new group is not made per gift. An
+one that just came out of a FloodWait) joins the SAME group — a new group is not made per wave. An
 account in FloodWait is set aside at once and nothing waits on it while others still have work. The
-run ends when nobody is left; the room stays for the next run."""
+run ends when nobody is left; close(room) deletes the transfer group — also when the run is cancelled."""
 import asyncio
 import time
 from collections import deque
@@ -55,4 +55,7 @@ async def run(engine, accounts, size, open_room, serve, has_left, waiting_for, c
             waiting.update({a["id"]: a for a in batch if engine.flooded(a["id"]) and has_left(a)})
     finally:
         if main is not None:
-            await close(main, at_once=True)
+            try:
+                await asyncio.shield(close(main, at_once=True))    # the group goes away even on cancel
+            except asyncio.CancelledError:
+                pass

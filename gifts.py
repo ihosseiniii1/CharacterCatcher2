@@ -49,7 +49,8 @@ RECEIPT_GRACE = 1.0     # more than one receipt may follow the first one: this l
 PAUSE = (0.6, 1.2)      # random pause between two commands of one account (the previous one is already confirmed)
 MAX_STREAK = 2          # this many failures in a row move on to the next account
 SYNC_TTL = 900          # the archive is not read again for a run that starts this soon after the last sync
-# (the gift group is no longer deleted after the run: the transfer room persists)
+# (the transfer group is deleted automatically when the run ends: waves.run calls close in its finally,
+#  and that delete also runs when the run is cancelled — no GIFT chat stays behind)
 GOD = 338266658         # the only receiver of group gifts; its own characters are not counted
 _NOT_AT_GOD = f"account_id NOT IN (SELECT id FROM accounts WHERE tg_id={GOD})"
 
@@ -570,7 +571,7 @@ async def gift_account(engine, acc, items, peer, reply_to, levels, ctx):
     todo, streak = deque(items), 0
     while todo:
         if engine.flooded(aid):
-            engine.log(f"🎁 {name}: in FloodWait; set aside, a new group is made when it is free")
+            engine.log(f"🎁 {name}: in FloodWait; set aside, joins the room again when it is free")
             return
         if streak >= MAX_STREAK:
             engine.log(f"🎁 {name}: {MAX_STREAK} errors in a row; moving to the next account")
@@ -582,7 +583,7 @@ async def gift_account(engine, acc, items, peer, reply_to, levels, ctx):
             if not engine.flooded(aid):
                 fail(engine.gift_stats, len(todo), "اکانت متوقف شد")
             else:
-                engine.log(f"🎁 {name}: in FloodWait; set aside, a new group is made when it is free")
+                engine.log(f"🎁 {name}: in FloodWait; set aside, joins the room again when it is free")
             return
         if outcome == "fail":
             streak += 1
@@ -592,8 +593,9 @@ async def gift_account(engine, acc, items, peer, reply_to, levels, ctx):
 
 
 async def run(engine, levels):
-    """The whole job: archive sync, then every holding account gathers in the ONE persistent transfer
-    room (a new group is not made per gift) and several accounts gift side by side."""
+    """The whole job: archive sync, then every holding account gathers in the ONE transfer room of
+    this run (a new group is not made per wave) and several accounts gift side by side. When the run
+    ends the room is deleted, so no GIFT chat stays behind."""
     stats = engine.gift_stats
     workers, ctx = [], None
     try:
@@ -638,7 +640,7 @@ async def run(engine, levels):
         async def open_room(accs):
             # only the accounts that hold one of these characters join the group
             room = await giftroom.open_room(engine, stats, recipient, owner, [a["id"] for a in accs])
-            room.keep, room.last = False, 0.0
+            room.last = 0.0
             stats["state"] = "Sending"
             return room
 
@@ -667,7 +669,6 @@ async def run(engine, levels):
             except Exception as e:
                 engine.log(f"🎁 {acc['name']}: {type(e).__name__}: {e}")
                 fail(stats, len(pending_items(engine.db, acc["id"], levels)), type(e).__name__)
-            room.keep = room.keep or stats.get("unsure", 0) > unsure
             room.last = time.monotonic()
 
         def waiting_for(count, seconds):
@@ -676,9 +677,9 @@ async def run(engine, levels):
                 stats.update(state=f"Waiting for FloodWait ({seconds}s)", current="", account="")
 
         async def close(room, at_once=False):
-            # The transfer room persists: every run and every wave reuses the same group, so a new
-            # group is not made per gift. It is deleted only via the panel (حذف گروه انتقال).
-            room.last = time.monotonic()
+            # the run is over — also when cancelled (waves.run calls close in its finally): the
+            # transfer group is deleted, so no GIFT chat stays in the accounts' chat lists.
+            await giftroom.close_room(engine, room)
 
         engine.log(f"🎁 Gift run started for {', '.join(sorted(levels))}: {stats['total']} characters from "
                    f"{len(counts)} accounts, {PARALLEL} accounts at a time")
