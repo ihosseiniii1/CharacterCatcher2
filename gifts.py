@@ -24,6 +24,7 @@ import waves
 import mirror
 import giftroom
 import follow
+import joins
 import parsing
 
 LEVELS = ("legendary", "divine", "mystical", "supreme", "cataphract", "crossverse")
@@ -70,6 +71,15 @@ class GiftMissing(GiftRefused):
         """The characters of this batch that the bot named."""
         named = set(re.findall(r"\d+", self.text))
         return [i for i in batch if str(i["char_id"]) in named]
+
+
+class GiftJoinNeeded(GiftRefused):
+    """The game bot locks gift/trade behind its sponsor channel: 'JOIN THE SPONSOR CHANNEL TO USE
+    GIFT/TRADE!' with a link button. `msg` is the bot's reply, so the linked channel can be joined."""
+
+    def __init__(self, msg):
+        super().__init__(short(msg.raw_text))
+        self.msg = msg
 
 
 class GiftUnsure(Exception):
@@ -177,6 +187,8 @@ async def wait_overview(queue, mine, timeout):
             return msg
         if "not found in your harem" in parsing.normalize(msg.raw_text):
             raise GiftMissing(msg.raw_text)
+        if joins.is_join_prompt(msg.raw_text):
+            raise GiftJoinNeeded(msg)      # the sponsor-channel gate never becomes an overview
         other = msg
         end = min(end, time.monotonic() + REFUSE_GRACE)     # it may still be edited into the overview
     if other is not None:
@@ -499,6 +511,16 @@ async def send_batch(engine, acc, batch, peer, reply_to, levels, ctx, todo):
             engine.log(f"🎁 {name}: {label_of(gone)} not in this account's harem; marked NOT FOUND")
             todo.extendleft(reversed([i for i in batch if i not in gone]))
             return "retry"
+        except GiftJoinNeeded as e:
+            # The game gates gift/trade behind its sponsor channel: join the linked channel,
+            # then send the very same /cgift once more.
+            joined = await engine.join_gift_gate(aid, e.msg)
+            if joined and attempt == 1:
+                await asyncio.sleep(2)
+                continue
+            engine.log(f"🎁 {name}: {label} ← still locked behind the sponsor channel; stopping this account")
+            fail(stats, len(batch), "کانال اسپانسری")
+            return "stop"
         except GiftRefused as e:
             if len(batch) > 1:
                 return await one_by_one(engine, acc, batch, peer, reply_to, levels, ctx, todo, str(e))

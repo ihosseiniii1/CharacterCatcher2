@@ -420,6 +420,16 @@ async def hand_over(engine, job, acc, peer, anchor_id, item):
         except gifts.GiftMissing:
             engine.log(f"🕶 {acc['name']}: {item['name'] or item['char_id']} در حرم این اکانت نیست؛ NOT FOUND شد")
             return "miss"
+        except gifts.GiftJoinNeeded as e:
+            # The game gates gift/trade behind its sponsor channel: join the linked channel,
+            # then the loop's second attempt sends the same /cgift again.
+            joined = await engine.join_gift_gate(acc["id"], e.msg)
+            if joined and attempt == 1:
+                engine.log(f"🕶 {acc['name']}: عضویت در کانال اسپانسری انجام شد؛ دوباره تلاش می‌شود")
+                await asyncio.sleep(2)
+                continue
+            engine.log(f"🕶 {acc['name']}: {item['name'] or item['char_id']} ← کانال اسپانسری هنوز اجازهٔ معامله نمی‌دهد")
+            return "fail"
         except gifts.GiftUnsure:
             engine.log(f"🕶 {acc['name']}: {item['name'] or item['char_id']} ← Confirm زده شد ولی رسید نیامد؛ "
                        "ادامه با بقیهٔ کاراکترها")

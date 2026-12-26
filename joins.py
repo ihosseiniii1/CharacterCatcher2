@@ -9,7 +9,9 @@ MAX_TARGETS = 6     # upper limit of chats one message may ask for
 _LINK = re.compile(r"(?:t\.me|telegram\.me)/(\+[\w-]+|joinchat/[\w-]+|[A-Za-z]\w{3,31})")
 _NEEDS_JOIN = ("must join", "need to join", "have to join", "please join", "you should join",
                "join first",
-               "join required")      # ad step: "Join first, then try again" + a link button
+               "join required",      # ad step: "Join first, then try again" + a link button
+               "sponsor channel",    # game gate: "JOIN THE SPONSOR CHANNEL TO USE GIFT/TRADE!"
+               "to use gift")
 _MENTION = re.compile(r"(?<![\w/])@([A-Za-z]\w{3,31})")
 
 

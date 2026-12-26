@@ -1459,6 +1459,19 @@ class Engine:
                 self.db.run("INSERT OR IGNORE INTO protected VALUES(?,?)", (aid, peer_id))
                 self.log(f"{name}: forced join done ({ref[1]})")
 
+    async def join_gift_gate(self, aid, msg):
+        """The game bot answered /cgift with its sponsor-channel gate: join the channel(s) linked in
+        that reply (text links and link buttons; the panel's own bots are never joined). True when a
+        join was done or the account is already a member — the caller then repeats the command."""
+        needed = self.required(msg)
+        name = (self.db.account(aid) or {}).get("name", aid)
+        if not needed:
+            links = ", ".join(u for u in joins.button_urls(msg) if u) or "no link button"
+            self.log(f"{name}: the game wants the sponsor channel joined, but no usable link ({links})")
+            return False
+        await self.join_required(aid, needed)     # logs every join and marks the chats protected
+        return True
+
     def log_no_link(self, aid, msg):
         links = ", ".join(u for u in joins.button_urls(msg) if u) or "no link button"
         self.log(f"{self.db.account(aid)['name']}: could not join, unsupported join button ({links})")
