@@ -44,6 +44,12 @@ SPEED_LIMITS = (1, 30)      # allowed range for the per-account speed settings
 PARALLEL = 20               # accounts prepared at the same time
 START_WAIT, CLICK_WAIT = 6, 4   # upper limits only; replies are used at once
 
+# ---- pause around a catch
+CATCH_DELAY = 6.0           # seconds after a spawn: nobody sends numbers, and /catch goes out when they are over
+RESUME_SPREAD = (0.2, 1.2)  # accounts restart at slightly different moments, after the /catch has gone out
+CATCH_BOOST = 0.3           # afterwards an account sends 30% faster (on top of the panel speed) until the
+MAX_OWED = 30.0             # paused seconds are made up; at most this many seconds are ever owed
+
 # ---- catching
 SPAWN_TTL = 60              # a spawn older than this is not chased any more
 MAX_TRIES = 3               # different accounts tried for one spawn
@@ -131,6 +137,9 @@ class Engine:
         if str(cfg.get("owner_id", "")).isdigit() and str(cfg.get("owner_env", "")) == str(owner_tg_id):
             owner_tg_id = int(cfg["owner_id"])
         self.owner_tg_id = owner_tg_id
+        self.hold_until = 0.0           # numbers are paused until then (a character is being caught)
+        self.owed = {}                  # account id -> paused seconds still to be made up
+        self.due = {}                   # spawn id -> earliest moment its /catch may be sent
         self.transfer_lock = asyncio.Lock()
         db.run("UPDATE accounts SET is_owner=(tg_id=?)", (owner_tg_id,))
         self.clients, self.peers, self.status = {}, {}, {}
@@ -1055,6 +1064,9 @@ class Engine:
             self.helpers.clear()
             self.backups.clear()
             self.cool.clear()
+            self.hold_until = 0.0
+            self.owed.clear()
+            self.due.clear()
             self.streak.clear()
             self.restore_limits()
             self.queue = asyncio.Queue()
@@ -1179,6 +1191,7 @@ class Engine:
         return self.flood.get(aid, 0) > time.time()
 
     def on_flood(self, aid, seconds):
+        self.owed.pop(aid, None)
         brain.note_flood(seconds)               # the whole panel paces itself down a little
         self.flood[aid] = max(self.flood.get(aid, 0), time.time() + seconds + 1)   # never shortened
         minutes = int(self.db.settings().get("flood_slow_minutes") or 0)
@@ -1250,9 +1263,28 @@ class Engine:
         if not quiet:
             self.log(f"{self.db.account(aid)['name']}: speed " + self.speed_text(cfg))
 
+    def hold_for_catch(self, born):
+        """A character appeared: every account stops sending numbers for CATCH_DELAY seconds."""
+        self.hold_until = max(self.hold_until, born + CATCH_DELAY)
+
+    async def wait_until(self, moment):
+        left = moment - time.monotonic()
+        if left > 0:
+            await asyncio.sleep(left)
+
+    def boosted(self, aid, gap):
+        """The gap to the next number, shortened while the account still owes paused time."""
+        owed = self.owed.get(aid, 0)
+        if owed <= 0 or aid in self.slowed:
+            return gap
+        fast = gap / (1 + CATCH_BOOST)
+        self.owed[aid] = owed - (gap - fast)
+        return fast
+
     def slow_down(self, aid):
         """After a limit an automatic account falls back to the bottom of its range;
         a manual account keeps its fixed speed (the FloodWait itself is still waited out)."""
+        self.owed.pop(aid, None)        # after a limit nothing is made up
         cfg = self.speed_cfg(aid)
         if cfg["mode"] == "auto":
             self.rates[aid] = cfg["min"]
@@ -1308,6 +1340,12 @@ class Engine:
             if not targets or client is None:       # being reconnected, or every group is in slow mode
                 await asyncio.sleep(1)
                 continue
+            if self.hold_until > time.monotonic():      # a catch is going on: stay quiet
+                paused = time.monotonic()
+                await self.wait_until(self.hold_until)
+                await asyncio.sleep(random.uniform(*RESUME_SPREAD))
+                self.owed[aid] = min(MAX_OWED, self.owed.get(aid, 0) + time.monotonic() - paused)
+                continue        # everything is checked again (a new spawn may have appeared)
             began = time.monotonic()
             # every group at the same moment: one slow or broken group does not delay the others
             results = await asyncio.gather(
@@ -1328,7 +1366,7 @@ class Engine:
                     else:
                         self.log(f"send error: {type(ex).__name__}: {ex}")
                         await asyncio.sleep(10)
-            await asyncio.sleep(max(0, self.interval(aid) - (time.monotonic() - began)))
+            await asyncio.sleep(max(0, self.boosted(aid, self.interval(aid)) - (time.monotonic() - began)))
 
     # ---------- spawn -> catch ----------
     async def flood_retry(self, fn):
@@ -1536,7 +1574,12 @@ class Engine:
                     asyncio.get_running_loop().call_soon(self.note_emoji, message)
                     self.log(f"Character spawned (message {message.id}) 🚫 ignored emoji; not chased")
                     return
-                self.queue.put_nowait((message.id, time.monotonic(), tier))     # first: nothing delays the catch
+                born = time.monotonic()
+                self.hold_for_catch(born)
+                self.due[message.id] = born + CATCH_DELAY
+                while len(self.due) > 100:
+                    self.due.pop(next(iter(self.due)))
+                self.queue.put_nowait((message.id, born, tier))     # first: the name is asked at once
                 self.log(f"Character spawned (message {message.id})" + (" [found by polling]" if polled else "")
                          + {"legendary": " 🟡 legendary", "divine": " ⚜️ divine", "mystical": " 💮 mystical",
                             "supreme": " ❓ supreme", "cataphract": " 🛡️ cataphract",
@@ -2208,6 +2251,7 @@ class Engine:
         aid = acc["id"]
         try:
             with self.engage(aid):
+                await self.wait_until(self.due.get(spawn_id, 0))
                 details = await self.submit(aid, spawn_id, command)
         except GameLimited:
             self.set_limit(aid, tz.limit_wait())
@@ -2382,6 +2426,8 @@ class Engine:
                 command = command or await self.ask_helper(aid, spawn_id)
                 if not command:
                     raise RuntimeError("No usable answer from the helper bot")
+                named = time.monotonic()        # the name is in hand; the /catch waits for its moment
+                await self.wait_until(self.due.get(spawn_id, 0))
                 if self.replaced(spawn_id):
                     return "stop"
                 track["asked"] = time.monotonic()
@@ -2445,7 +2491,7 @@ class Engine:
             n = self.db.rows("SELECT COUNT(*) c FROM history WHERE char_id=?", (details["char_id"],))[0]["c"]
             times = f" · ID {details['char_id']} · caught {n} time{'s' if n != 1 else ''}"
         self.log(f"✅ {name} caught: {details['name'] or command}{times} (total {now - began:.1f} s · "
-                 f"name {track['asked'] - began:.1f} s{' from memory' if remembered else ''} · "
+                 f"name {named - began:.1f} s{' from memory' if remembered else ''} · "
                  f"game {game:.1f} s)")
         return "ok"
 

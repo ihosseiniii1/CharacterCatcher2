@@ -7,7 +7,8 @@ if it does not go through, the deal is cancelled and the command is sent again. 
 
 Who holds what comes from the `history` table, which mirror.py keeps in step with the archive group.
 
-.env (optional): GIFT_BATCH (characters per /cgift, 1-3, default 3), GIFT_PARALLEL (3-20, default 5)."""
+.env (optional): GIFT_BATCH (characters per /cgift, 1-3, default 3), GIFT_PARALLEL (3-20, default 5),
+GIFT_REPLY_WAIT (seconds to wait for a silent game bot, default 60)."""
 import asyncio
 import os
 import re
@@ -39,13 +40,14 @@ def _env(name, default, low, high):
 
 BATCH = _env("GIFT_BATCH", 3, 1, 3)             # characters in one /cgift command
 PARALLEL = _env("GIFT_PARALLEL", 3, 1, 20)      # accounts per wave; the next wave waits for the whole wave
-REPLY_WAIT = 20         # upper limit (seconds) for the deal overview after /cgift; it is used the moment it arrives
+REPLY_WAIT = _env("GIFT_REPLY_WAIT", 60, 20, 3600)   # a silent bot is waited for this long; /cgift is NOT sent again
+REMIND_EVERY = 20       # a log line this often while waiting
 REFUSE_GRACE = 2        # a reply that is not an overview may still be edited into one this soon
 CLICK_WAIT = 6          # upper limit for a Cancel press to be acknowledged
 CONFIRM_WINDOW = 3      # Confirm is pressed over and over for this long, then the deal is cancelled and sent again
 CONFIRM_EVERY = 0.6     # pause between two presses inside that window
 LATE_WAIT = 3           # last wait for a slow receipt before the deal is cancelled
-ACCEPTED_WAIT = 30      # the Confirm button is gone (press accepted): wait this long for the receipt
+ACCEPTED_WAIT = REPLY_WAIT  # the Confirm button is gone (press accepted): wait this long for the receipt
 RESENDS = 3             # how many times an unconfirmed command is sent again
 RECEIPT_GRACE = 1.0     # more than one receipt may follow the first one: this long is waited for them
 PAUSE = (0.6, 1.2)      # random pause between two commands of one account (the previous one is already confirmed)
@@ -198,6 +200,27 @@ async def wait_overview(queue, mine, timeout):
     if other is not None:
         raise GiftRefused(short(other.raw_text))
     raise asyncio.TimeoutError
+
+
+async def patient(engine, aid, task):
+    """Wait for the bot's answer however late it is (the task has its own upper limit). A log line now
+    and then; if the game bot starts ignoring the account meanwhile, waiting is pointless."""
+    name, waited = (engine.db.account(aid) or {}).get("name") or str(aid), 0
+    task = asyncio.ensure_future(task)
+    try:
+        while True:
+            done, _ = await asyncio.wait({task}, timeout=1)
+            if done:
+                return task.result()
+            waited += 1
+            if engine.flooded(aid):
+                raise asyncio.TimeoutError
+            if waited % REMIND_EVERY == 0:
+                engine.log(f"🎁 {name}: the bot has not answered for {waited}s; still waiting")
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
 
 async def note_gift(engine, ctx, acc, item, state):
@@ -388,8 +411,13 @@ async def confirm_until_done(engine, client, peer, queue, overview, test, ids, a
             if await received(2):       # a Confirm may have landed at the last moment
                 return
             raise GiftStuck("Confirm did not go through")
-        if await received(ACCEPTED_WAIT):
-            return
+        end, waited = time.monotonic() + ACCEPTED_WAIT, time.monotonic()
+        while time.monotonic() < end:
+            if await received(min(5, max(0.1, end - time.monotonic()))):
+                return
+            if time.monotonic() - waited >= REMIND_EVERY:
+                waited = time.monotonic()
+                engine.log(f"🎁 {who}: still waiting for the receipt")
         raise GiftUnsure("the deal lost its buttons without a receipt")
     finally:
         for click in clicks:
@@ -470,8 +498,8 @@ async def give_once(engine, aid, peer, reply_to, batch, levels):
         def from_game(msg):
             return msg.sender_id == engine.game_id
 
-        overview = await wait_overview(
-            queue, lambda m: from_game(m) and m.reply_to_msg_id == sent.id, REPLY_WAIT)
+        overview = await patient(engine, aid, wait_overview(
+            queue, lambda m: from_game(m) and m.reply_to_msg_id == sent.id, REPLY_WAIT))
         pinned.append(overview.id)     # the receipt may be an edit of it, far up in a busy group
         shown = shown_rarities(overview.raw_text)
         if levels is None:
@@ -559,10 +587,9 @@ async def send_batch(engine, acc, batch, peer, reply_to, levels, ctx, todo):
             stats["unsure"] = stats.get("unsure", 0) + len(batch)
             return "fail"
         except asyncio.TimeoutError:
-            engine.log(f"🎁 {name}: {label} ← no reply from the bot")
-            if attempt == 1:
-                await asyncio.sleep(5)      # nothing was confirmed, so the same gift may be asked once more
-                continue
+            if engine.flooded(aid):
+                return "stop"           # still pending: given when the account is free again
+            engine.log(f"🎁 {name}: {label} ← no reply from the bot after a long wait; not sent again")
             fail(stats, len(batch), "ربات بازی جواب نداد")
             return "stop"
         except (errors.UserBannedInChannelError, errors.ChatWriteForbiddenError,

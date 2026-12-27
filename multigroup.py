@@ -149,6 +149,7 @@ class MultiGroup:
             tier = parsing.spawn_tier(text, m, e.emoji_tier)
             self.latest[gid] = max(self.latest.get(gid, 0), m.id)
             if tier != "ignore":
+                e.hold_for_catch(time.monotonic())
                 e.spawn_bg(self.catch(gid, m.id, tier))
 
     async def poll(self):

@@ -111,6 +111,7 @@ class Supreme:
         if chat in e.multi.info:
             return          # multigroup.py catches everything there
         first = self.aid_of(client)
+        e.hold_for_catch(born)
         e.log(f"Supreme spawn in another group (chat {chat}, message {spawn_id}) ❓")
         tried, tries = set(), 0
         while tries < k.MAX_TRIES and time.monotonic() - born < k.SPAWN_TTL:
@@ -138,6 +139,10 @@ class Supreme:
                 if not command:
                     raise RuntimeError("No usable answer from the helper bot")
                 if stale and stale():       # a newer character replaced it while the name was asked
+                    return "stop"
+                named = time.monotonic()
+                await e.wait_until(began + k.CATCH_DELAY)
+                if stale and stale():
                     return "stop"
                 track["asked"] = time.monotonic()
                 details = await self.submit(aid, chat, spawn_id, command, track)
@@ -172,7 +177,7 @@ class Supreme:
         e.spawn_bg(self.archive(chat, details["msg_key"]))
         now = time.monotonic()
         e.log(f"✅ {name} caught: {details['name'] or command} (total {now - began:.1f} s · "
-              f"name {track['asked'] - began:.1f} s · game {now - track['asked']:.1f} s)")
+              f"name {named - began:.1f} s · game {now - track['asked']:.1f} s)")
         return "ok"
 
     async def archive(self, chat, msg_key):

@@ -1,4 +1,9 @@
-# Catch Panel
+# Catch Panel v14
+
+## v14
+- When a character appears, no account sends numbers for 6 seconds. The name is asked at once; `/catch` is sent when the 6 seconds are over (`CATCH_DELAY` in `engine.py`).
+- Afterwards each account sends 30% faster than its panel speed until the paused time is made up (`CATCH_BOOST`).
+- Gifting: a silent game bot is waited for up to 1 minute (`GIFT_REPLY_WAIT`), and `/cgift` is not sent again meanwhile.
 
 ## Setup on Railway
 1. Upload the files to a **private** GitHub repository (never `.env` or `data/`) and create a Railway service from it.

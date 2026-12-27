@@ -8,6 +8,7 @@ from telethon import errors, events
 # Pause before each read: very short while an answer is expected, longer when it is late.
 STEPS = (0.15, 0.15, 0.15, 0.2, 0.2, 0.25, 0.3, 0.3)
 SLOW = 0.5
+LATE = 3
 SHARE, SHARE_MAX = 0.015, 0.45   # many accounts reading at once: each reads a bit less often
 _reading = 0
 REPLY_PAGE = 10         # a helper chat only ever has a few new messages
@@ -49,6 +50,8 @@ async def _follow(client, peer, after_id, deliver, pinned, page):
     seen, reads = {}, 0
     while True:
         step = STEPS[reads] if reads < len(STEPS) else SLOW
+        if reads > 60:          # a very long wait: ask less often, so Telegram does not limit the account
+            step = LATE
         await asyncio.sleep(max(step, min(_reading * SHARE, SHARE_MAX)))
         reads += 1
         try:
